@@ -8,6 +8,7 @@ El mod abre la pantalla interactiva de cada CLI en una terminal oculta (pty de P
 | codex | `codex -c check_for_update_on_startup=false` → `/status` | 5 h y semanal (% libre → % usado), hora de reinicio, plan | última línea `"rate_limits"` de `~/.codex/sessions/*/*/*/rollout-*.jsonl` |
 | agy | `agy` → `/usage` | cada grupo (Gemini, Claude y GPT, Argon) con sus modelos, límite semanal y de 5 h restante, "Refreshes in", y el estado de los créditos de IA | último rechazo |
 | kimi | `kimi` → `/usage` | el recuadro "Plan usage" tal cual (hoy: "No usage data available.") | último rechazo |
+| pro | — (no se lanza nada: cada `claude -p` ya emite el dato) | ventanas de 5 h y semanal, % usado y reinicio | el evento `rate_limit_event` de cada ejecución de `pro`; sin terminal oculta; se conserva la última lectura |
 | copilot | — (pide confiar en la carpeta) | solicitudes premium restantes / del mes, reinicio, plan | `gh api /copilot_internal/user` (endpoint sin documentar que usan los editores de GitHub); si falla, la cuenta propia del mod |
 | opencode | — (`/usage` solo da estadísticas locales) | modelos gratis: último rechazo | — |
 
@@ -15,7 +16,7 @@ Cuándo se lee: al empezar la sesión, cada 15 min, al terminar cada agente exte
 
 ## Qué bloquea el enrutado
 
-- Codex o Copilot con una ventana al 100 %: toda la CLI hasta ese reinicio.
+- Codex, Copilot o pro con una ventana al 100 %: toda la CLI hasta ese reinicio.
 - agy: cada modelo de un grupo con una ventana al 100 % hasta su "Refreshes in" (hoy Argon, ~163 h). Si el grupo vuelve a tener margen, se quitan los bloqueos de límite o créditos de sus modelos.
 - Un error de un agente: "limited" hasta la hora que diga ("try again at 4:06 AM", "resets 2:40am", "in 3h 20m", ISO), 2 h si no dice ninguna; créditos o plan 72 h, o hasta que un probe vea responder al modelo. El "usage limit" de Codex bloquea todos sus modelos.
 

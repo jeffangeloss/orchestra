@@ -5,8 +5,8 @@ export type OrchestraMain = {
   window: number
 }
 
-/** Where an agent runs: a Claude subagent or one of the external CLIs (Codex, Antigravity, OpenCode, Copilot, Kimi). */
-export type OrchestraProvider = 'claude' | 'codex' | 'agy' | 'opencode' | 'copilot' | 'kimi'
+/** Where an agent runs: a Claude subagent or one of the external CLIs (Codex, Antigravity, OpenCode, Copilot, Kimi, or Claude Code on a second Claude account: pro). */
+export type OrchestraProvider = 'claude' | 'codex' | 'agy' | 'opencode' | 'copilot' | 'kimi' | 'pro'
 
 export type OrchestraExternal = Exclude<OrchestraProvider, 'claude'>
 

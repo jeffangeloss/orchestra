@@ -6,13 +6,13 @@ const PANE = {
   props: { title: 'Orchestra', isFocused: false, bodyColumns: 60, placement: 'dock', scroll: { offset: 0, bodyRows: 30 } },
 } as const
 
-const FOLDS: Record<string, string> = { claude: 'Claude', codex: 'Codex', agy: 'Gemini (AGY)', opencode: 'OpenCode', copilot: 'Copilot', kimi: 'Kimi', activity: 'Activity' }
+const FOLDS: Record<string, string> = { claude: 'Claude', pro: 'Claude Pro', codex: 'Codex', agy: 'Gemini (AGY)', opencode: 'OpenCode', copilot: 'Copilot', kimi: 'Kimi', activity: 'Activity' }
 const esc = (text: string) => text.replace(/[()]/g, '\\$&')
 
 /** Opens every folded provider (and Activity) the pane shows; an open one stays open. */
 const expandAll = async (ui: any) => {
   for (const [key, title] of Object.entries(FOLDS)) {
-    if (await ui.find({ type: 'Text', text: new RegExp(`^▸ ${esc(title)}`) })) await ui.press({ key: `fold-${key}` })
+    if (await ui.find({ type: 'Text', text: new RegExp(`^▸ ${esc(title)}(?: ·|$)`) })) await ui.press({ key: `fold-${key}` })
   }
 }
 
@@ -867,4 +867,341 @@ test('codex /status, agy /usage and kimi /usage are read in a hidden terminal an
   const argon = await $.tool.call({ tool: 'mcp__orchestra__delegate', provider: 'agy', model: 'gemini-4-argon-low', task: 'x' } as never)
   expect(String(argon.result)).toContain('Gemini 4 Argon: Week limit used up')
   expect(String(argon.result)).toContain('Available: gemini-4-hydrogen-high, claude-opus-5-5-high')
+})
+
+// --- Claude Pro: a second Claude account on the Claude Code CLI ------------------------------------------
+// Lines captured from `claude -p` 2.1.337 (--output-format stream-json --verbose) on a Pro account, trimmed to what matters.
+const PRO_INIT = { type: 'system', subtype: 'init', model: 'claude-haiku-5-5', permissionMode: 'auto', apiKeySource: 'none', claude_code_version: '2.1.337', tools: ['Read', 'Write', 'Edit', 'Bash'] }
+const PRO_THINKING = { type: 'assistant', message: { model: 'claude-haiku-5-5', role: 'assistant', content: [{ type: 'thinking', thinking: '' }] } }
+const PRO_WRITE = {
+  type: 'assistant',
+  message: { model: 'claude-haiku-5-5', role: 'assistant', content: [{ type: 'tool_use', id: 'toolu_01X7p2e8xTsGNjRm6DBrhKnG', name: 'Write', input: { file_path: '/p/probe/nota.txt', content: 'listo\n' }, caller: { type: 'direct' } }] },
+}
+const PRO_READ = {
+  type: 'assistant',
+  message: { model: 'claude-haiku-5-5', role: 'assistant', content: [{ type: 'tool_use', id: 'toolu_01DMW93NbXracrWcUEmouRNT', name: 'Read', input: { file_path: '/p/probe/dato.txt' }, caller: { type: 'direct' } }] },
+}
+// Epoch seconds of the real capture: 2026-12-07 22:40 UTC (5 hours) and 2026-12-09 17:00 UTC (week).
+const proRate = (five: number, week: number, status = 'allowed') => ({
+  type: 'rate_limit_event',
+  rate_limit_info: {
+    status,
+    resetsAt: 1796683200,
+    rateLimitType: 'five_hour',
+    overageStatus: 'rejected',
+    isUsingOverage: false,
+    unifiedWindows: { five_hour: { utilization: five, resetsAt: 1796683200, status }, seven_day: { utilization: week, resetsAt: 1796835600, status: 'allowed' } },
+  },
+})
+const PRO_TOOL_RESULT = { type: 'user', message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'toolu_01X7p2e8xTsGNjRm6DBrhKnG', content: 'File created successfully at: /p/probe/nota.txt' }] } }
+const PRO_TEXT = { type: 'assistant', message: { model: 'claude-haiku-5-5', role: 'assistant', content: [{ type: 'text', text: 'hecho' }] } }
+const PRO_RESULT = {
+  type: 'result',
+  subtype: 'success',
+  is_error: false,
+  result: 'hecho',
+  terminal_reason: 'completed',
+  usage: { input_tokens: 4, cache_creation_input_tokens: 11850, cache_read_input_tokens: 53624, output_tokens: 108 },
+}
+const NOT_LOGGED_IN = [
+  { type: 'system', subtype: 'init', model: 'claude-haiku-5-5', permissionMode: 'default', apiKeySource: 'none' },
+  { type: 'assistant', message: { model: '<synthetic>', role: 'assistant', content: [{ type: 'text', text: 'Not logged in · Please run /login' }] }, error: 'authentication_failed' },
+  { type: 'result', subtype: 'success', is_error: true, api_error: 'no_credential', result: 'Not logged in · Please run /login', usage: { input_tokens: 0, cache_creation_input_tokens: 0, cache_read_input_tokens: 0 } },
+]
+const FABLE_TEXT = 'Fable 5.2 requires usage credits. Switch to another model, or manage usage credits at https://claude.ai/settings/usage?from=cc_cli_limit_message, to continue.'
+const FABLE_CREDITS = [
+  { type: 'system', subtype: 'init', model: 'claude-fable-5-2', permissionMode: 'default', apiKeySource: 'none' },
+  { type: 'rate_limit_event', rate_limit_info: { status: 'rejected', resetsAt: 1798761600, errorCode: 'credits_required', isUsingOverage: false } },
+  { type: 'assistant', message: { model: '<synthetic>', role: 'assistant', content: [{ type: 'text', text: FABLE_TEXT }] }, error: 'rate_limit' },
+  { type: 'result', subtype: 'success', is_error: true, api_error_code: 'credits_required', result: FABLE_TEXT, usage: { input_tokens: 0, cache_creation_input_tokens: 0, cache_read_input_tokens: 0 } },
+]
+
+const PRO_NOW = Date.parse('2026-12-07T18:00:00Z')
+const PRO_MODELS = ['opus', 'sonnet', 'haiku'].map(id => ({ provider: 'pro', id, name: `Claude ${id} (Pro account)`, window: 1_000_000, efforts: ['low', 'medium', 'high', 'xhigh', 'max'] }))
+const PRO_CHECK = 'command -v claude >/dev/null && [ -d "$HOME/.claude-pro" ]'
+type Env = Parameters<Parameters<typeof test>[1]>[0]
+type On = Parameters<Parameters<typeof test>[1]>[1]
+
+/** Boots the mod with the pro catalog; `script` answers each spawned claude -p (lines now, `after` once `gate` opens). */
+const bootPro = async (
+  $: Env,
+  on: On,
+  script: (argv: string) => { lines: object[]; code?: number; gate?: Promise<void>; after?: object[] },
+  catalog: unknown[] = PRO_MODELS,
+) => {
+  const files = memoryFs(on)
+  const clock = mock.clock(on, { now: PRO_NOW })
+  mock.store(on, { catalog })
+  on('process.run', () => ({ value: { exitCode: 1, stdout: '', stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }) as never)
+  const registered: { tools: any[]; agents: any[] } = { tools: [], agents: [] }
+  on('tool.register', (_$, e) => (registered.tools.push(e), { value: undefined }) as never)
+  on('agent.register', (_$, e) => (registered.agents.push(e), { value: undefined }) as never)
+  on('command.register', () => ({ value: undefined }) as never)
+  on('ui.open', () => ({ value: { isPlaced: true } }) as never)
+  on('session.usage', () => ({ value: { rateLimits: [], context: { window: 200_000 } } }) as never)
+  on('session.start', () => ({ cwd: '/p' }) as never)
+  on('session.cwd', () => ({ value: '/p' }) as never)
+  on('prompt.submit', (_$, e) => ({ text: e.text }) as never)
+  on('prompt.compose', () => ({ sections: [] }) as never)
+  const runs: string[][] = []
+  on('process.spawn', async function* (_$, e) {
+    runs.push([...e.argv])
+    const step = script(e.argv.join(' '))
+    const text = (lines: object[]) => `${lines.map(l => JSON.stringify(l)).join('\n')}\n`
+    yield { stream: 'stdout' as const, text: text(step.lines) }
+    if (step.gate) await step.gate
+    if (step.after) yield { stream: 'stdout' as const, text: text(step.after) }
+    return { value: { code: step.code ?? 0, signal: null } } as never
+  })
+  await $.session.start({ source: 'startup', cwd: '/p' } as never)
+  await new Promise(resolve => setTimeout(resolve, 20))
+  return { clock, files, runs, registered }
+}
+
+const routingOf = async ($: Env) =>
+  ((await $.prompt.compose({ model: 'claude-opus-5-5', promptModel: 'claude-opus-5-5', surfaces: ['terminal'], tools: [], outputStyle: null, traits: [], sections: [] } as never)) as { sections: { id: string; text: string }[] }).sections.find(s => s.id === 'orchestra:routing')?.text ?? ''
+
+const settle = (ms = 60) => new Promise(resolve => setTimeout(resolve, ms))
+
+test('the pro models are listed only when claude and ~/.claude-pro are there', async ($, on) => {
+  memoryFs(on)
+  mock.clock(on, { now: PRO_NOW })
+  mock.store(on)
+  const checks: string[] = []
+  on('process.run', (_$, e) => {
+    const cmd = e.argv.join(' ')
+    if (cmd.includes('.claude-pro')) checks.push(cmd)
+    return { value: { exitCode: cmd.includes('.claude-pro') && checks.length > 1 ? 0 : 1, stdout: '', stderr: '', isStdoutTruncated: false, isStderrTruncated: false } } as never
+  })
+  for (const name of ['agent.register', 'tool.register', 'command.register'] as const) on(name, () => ({ value: undefined }) as never)
+  on('ui.open', () => ({ value: { isPlaced: true } }) as never)
+  on('session.usage', () => ({ value: { rateLimits: [], context: { window: 200_000 } } }) as never)
+  on('session.start', () => ({ cwd: '/p' }) as never)
+  on('prompt.compose', () => ({ sections: [] }) as never)
+  await $.session.start({ source: 'startup', cwd: '/p' } as never)
+  expect(checks[0]).toContain(PRO_CHECK)
+  // The check failed: no pro models, so nothing to run on.
+  const none = await $.tool.call({ tool: 'mcp__orchestra__delegate', provider: 'pro', task: 'x' } as never)
+  expect(String(none.result)).toContain('pro is not installed')
+  expect(await routingOf($)).toContain('- pro: not installed or not signed in on this machine; do not use it.')
+  // It passes at the next catalog read (the probe action reloads it): the three models, no Fable.
+  await $.tool.call({ tool: 'mcp__orchestra__delegate', action: 'probe', provider: 'pro' } as never).catch(() => {})
+  const listed = await $.tool.call({ tool: 'mcp__orchestra__delegate', provider: 'pro', model: 'fable', task: 'x' } as never)
+  expect(String(listed.result)).toContain('pro has no model "fable". Available: opus, sonnet, haiku.')
+  const text = await routingOf($)
+  expect(text).toContain('opus (1000k; effort low|medium|high|xhigh|max, "Claude Opus (Pro account)")')
+  expect(text).toContain('Sonnet by default, Opus for hard parts, Haiku for mechanical work; effort low to max.')
+  expect(text).toContain('- pro: a second Claude account (Pro plan)')
+  expect(text).toMatch(/Tiers[\s\S]*pro:opus[\s\S]*pro:sonnet[\s\S]*pro:haiku/)
+})
+
+test('a pro task runs claude -p under ~/.claude-pro on the subscription, with its model and effort, and sonnet when none is named', async ($, on) => {
+  const { runs } = await bootPro($, on, () => ({ lines: [PRO_INIT, PRO_TEXT, PRO_RESULT] }))
+  const started = await $.tool.call({ tool: 'mcp__orchestra__delegate', provider: 'pro', model: 'opus', effort: 'high', label: 'pro-a', task: 'Write nota.txt' } as never)
+  expect(String(started.result)).toContain('Started Claude Pro agent "pro-a" (id pro-1, model opus, effort high)')
+  await settle()
+  // viaShell wraps the shell script: zsh -lc 'exec "$0" "$@"' /bin/sh -c <script> claude ...
+  const argv = runs[0] ?? []
+  expect(argv.slice(0, 7)).toEqual(['/bin/zsh', '-lc', 'exec "$0" "$@"', '/bin/sh', '-c', 'unset ANTHROPIC_API_KEY ANTHROPIC_AUTH_TOKEN CLAUDE_CODE_OAUTH_TOKEN; CLAUDE_CONFIG_DIR="$HOME/.claude-pro" exec claude "$@" </dev/null', 'claude'])
+  expect(argv.slice(7, 9)).toEqual(['-p', expect.stringContaining('Write nota.txt')])
+  expect(argv.slice(9)).toEqual(['--output-format', 'stream-json', '--verbose', '--permission-mode', 'auto', '--model', 'opus', '--effort', 'high'])
+  for (const never of ['--bare', '--dangerously-skip-permissions', '--disallowedTools']) expect(argv).not.toContain(never)
+
+  // Read-only keeps auto and drops the edit tools; no model means sonnet; ultra is max for the CLI.
+  const ro = await $.tool.call({ tool: 'mcp__orchestra__delegate', provider: 'pro', write: false, effort: 'ultra', label: 'pro-b', task: 'Read dato.txt' } as never)
+  expect(String(ro.result)).toContain('model sonnet')
+  await settle()
+  expect((runs[1] ?? []).slice(9)).toEqual(['--output-format', 'stream-json', '--verbose', '--permission-mode', 'auto', '--disallowedTools', 'Edit,Write,NotebookEdit', '--model', 'sonnet', '--effort', 'max'])
+})
+
+test('a pro run shows its steps and report in the pane, and its 5-hour and weekly usage in the Quotas card and the routing prompt', async ($, on) => {
+  let release = () => {}
+  const gate = new Promise<void>(resolve => (release = resolve))
+  await bootPro($, on, () => ({
+    lines: [PRO_INIT, PRO_THINKING, PRO_WRITE, proRate(0.01, 0.36)],
+    gate,
+    after: [PRO_TOOL_RESULT, PRO_TEXT, PRO_RESULT, { type: 'system', subtype: 'post_turn_summary', status_detail: 'hecho' }],
+  }))
+  await $.tool.call({ tool: 'mcp__orchestra__delegate', provider: 'pro', model: 'haiku', label: 'pro-helper', task: 'Write nota.txt', write: true } as never)
+  await settle(20)
+
+  const ui = await $.ui.mount({ plugin: 'orchestra', surface: 'desktop', ...PANE } as never)
+  await expandAll(ui)
+  expect(await ui.find({ type: 'Text', text: /1 running · Claude Pro 1/ })).toBeDefined()
+  expect(await ui.find({ type: 'Text', text: /● pro-helper/ })).toBeDefined()
+  expect(await ui.find({ type: 'Text', text: /haiku-5-5 · effort default/ })).toBeDefined()
+  expect(await ui.find({ type: 'Text', text: /now: Write probe\/nota\.txt/ })).toBeDefined()
+  expect(await ui.find({ type: 'Text', text: /✎ edits probe\/nota\.txt/ })).toBeDefined()
+  expect(await ui.find({ type: 'Text', text: /^5h .*1% used · 99% left/ })).toBeDefined()
+  expect(await ui.find({ type: 'Text', text: /^Week .*36% used · 64% left/ })).toBeDefined()
+  expect(await ui.find({ type: 'Text', text: /from claude -p rate_limit_event/ })).toBeDefined()
+  await ui.unmount()
+
+  release()
+  await settle()
+  const board = String((await $.tool.call({ tool: 'mcp__orchestra__board', action: 'read' } as never)).result)
+  expect(board).toMatch(/pro-helper → orchestrator: Report: \.orchestra\/reports\/[\d-]+-pro-1\.md\. hecho/)
+  // The result line sets the tokens (input + cache read + cache creation) and the reading survives the refresh after the run.
+  const after = await $.ui.mount({ plugin: 'orchestra', surface: 'terminal', ...PANE } as never)
+  await expandAll(after)
+  expect(await after.find({ type: 'Text', text: /65k\/1000k/ })).toBeDefined()
+  expect(await after.find({ type: 'Text', text: /^Week .*36% used/ })).toBeDefined()
+  expect(await after.find({ type: 'Text', text: /○ pro-helper/ })).toBeDefined()
+  await after.unmount()
+  expect(await routingOf($)).toContain('- pro: 5h 0%+ used, Week 30%+ used')
+})
+
+test('a pro run that is not logged in shuts the whole pro provider', async ($, on) => {
+  await bootPro($, on, () => ({ lines: NOT_LOGGED_IN, code: 1 }))
+  await $.tool.call({ tool: 'mcp__orchestra__delegate', provider: 'pro', model: 'sonnet', label: 'pro-out', task: 'x' } as never)
+  await settle()
+  const again = await $.tool.call({ tool: 'mcp__orchestra__delegate', provider: 'pro', model: 'haiku', task: 'x' } as never)
+  expect(String(again.result)).toContain('pro is refusing this account right now (Not logged in · Please run /login)')
+  const board = String((await $.tool.call({ tool: 'mcp__orchestra__board', action: 'read' } as never)).result)
+  expect(board).toContain('FAILED (Not logged in · Please run /login)')
+  const ui = await $.ui.mount({ plugin: 'orchestra', surface: 'desktop', ...PANE } as never)
+  expect(await ui.find({ type: 'Text', text: /whole CLI: refused/ })).toBeDefined()
+  await ui.unmount()
+})
+
+test('a pro model that needs usage credits is left out alone, and the rest of the account keeps working', async ($, on) => {
+  const { runs } = await bootPro($, on, argv => (argv.includes('--model fable') ? { lines: FABLE_CREDITS, code: 1 } : { lines: [PRO_INIT, PRO_TEXT, PRO_RESULT] }), [
+    ...PRO_MODELS,
+    { provider: 'pro', id: 'fable', name: 'Claude Fable', window: 1_000_000, efforts: [] },
+  ])
+  await $.tool.call({ tool: 'mcp__orchestra__delegate', provider: 'pro', model: 'fable', label: 'pro-fable', task: 'x' } as never)
+  await settle(80)
+  // The refusal of the one model retried on another model of its tier (Opus), without a block on the account.
+  expect(runs.map(r => r.join(' ')).filter(r => r.includes('--model opus'))).toHaveLength(1)
+  const fable = await $.tool.call({ tool: 'mcp__orchestra__delegate', provider: 'pro', model: 'fable', task: 'x' } as never)
+  expect(String(fable.result)).toContain('pro model "fable" was refused by this account (Fable 5.2 requires usage credits')
+  const sonnet = await $.tool.call({ tool: 'mcp__orchestra__delegate', provider: 'pro', model: 'sonnet', label: 'pro-ok', task: 'x' } as never)
+  expect(String(sonnet.result)).toContain('Started Claude Pro agent "pro-ok"')
+  await settle()
+})
+
+test('a pro usage window at 100 percent or rejected blocks pro until that window resets', async ($, on) => {
+  let n = 0
+  // First run: the 5-hour window reads full. Second run: the weekly window is rejected.
+  const { clock } = await bootPro($, on, () => ({ lines: [PRO_INIT, ++n === 1 ? proRate(1, 0.4) : { ...proRate(0.2, 0.9), rate_limit_info: { ...proRate(0.2, 0.9).rate_limit_info, unifiedWindows: { five_hour: { utilization: 0.2, resetsAt: 1796683200, status: 'allowed' }, seven_day: { utilization: 0.9, resetsAt: 1796835600, status: 'rejected' } } } }, PRO_TEXT, PRO_RESULT] }))
+  await $.tool.call({ tool: 'mcp__orchestra__delegate', provider: 'pro', model: 'haiku', label: 'pro-1', task: 'x' } as never)
+  await settle()
+  const full = await $.tool.call({ tool: 'mcp__orchestra__delegate', provider: 'pro', model: 'haiku', task: 'x' } as never)
+  expect(String(full.result)).toContain('pro is refusing this account right now (5h limit used up)')
+  const ui = await $.ui.mount({ plugin: 'orchestra', surface: 'desktop', ...PANE } as never)
+  expect(await ui.find({ type: 'Text', text: /whole CLI: limited · until .* \(in 4h 40m\)/ })).toBeDefined()
+  expect(await ui.find({ type: 'Text', text: /^5h .*100% used/ })).toBeDefined()
+  await ui.unmount()
+
+  // After the 5-hour reset (22:40 UTC) pro runs again; the rejected weekly window then holds it until 2026-12-09 17:00 UTC.
+  await clock.advance(4 * 3_600_000 + 41 * 60_000)
+  const again = await $.tool.call({ tool: 'mcp__orchestra__delegate', provider: 'pro', model: 'haiku', label: 'pro-2', task: 'x' } as never)
+  expect(String(again.result)).toContain('Started Claude Pro agent "pro-2"')
+  await settle()
+  const week = await $.tool.call({ tool: 'mcp__orchestra__delegate', provider: 'pro', model: 'haiku', task: 'x' } as never)
+  expect(String(week.result)).toContain('pro is refusing this account right now (Week limit used up)')
+})
+
+const CODEX_MODEL = { provider: 'codex', id: 'gpt-5.5', name: 'GPT-5.5', window: 1_000_000, efforts: ['low', 'medium', 'high'] }
+
+/** One Claude, one Codex and one Pro agent running at once, so the pane draws all three folds. */
+const bootThree = async ($: Env, on: On) => {
+  let release = () => {}
+  const gate = new Promise<void>(resolve => (release = resolve))
+  on('agent.spawn', () => ({ model: 'claude-sonnet-5-5', agentId: 'a1' }))
+  const boot = await bootPro($, on, () => ({ lines: [PRO_INIT], gate, after: [PRO_TEXT, PRO_RESULT] }), [...PRO_MODELS, CODEX_MODEL])
+  await $.agent.spawn({ prompt: 'Make the buttons', description: 'buttons', subagentType: 'orchestra:builder' })
+  await $.tool.call({ tool: 'mcp__orchestra__delegate', provider: 'codex', model: 'gpt-5.5', label: 'cx', task: 'x' } as never)
+  await $.tool.call({ tool: 'mcp__orchestra__delegate', provider: 'pro', model: 'haiku', label: 'pr', task: 'x' } as never)
+  await settle(20)
+  return { ...boot, release }
+}
+
+test('the routing prompt, the delegate tool and the agent brief name the pro account, and the pane lists it right after Claude', async ($, on) => {
+  const { registered, release } = await bootThree($, on)
+  const text = await routingOf($)
+  expect(text).toContain("Cost: OpenCode is free; Copilot spends premium requests; Codex, agy, Kimi and pro spend their own plans; Claude subagents spend this chat's limits.")
+  expect(text).toContain('then pro (a second Claude account, its own small limits); then a Claude Code subagent (orchestra:*)')
+  expect(text).toMatch(/- claude: [^\n]*\n- pro: /)
+  const delegate = registered.tools.find(t => t.name === 'delegate')
+  expect(delegate?.description).toContain('"pro" (a second Claude account on the Claude Code CLI')
+  expect(delegate?.inputSchema.properties.provider.enum).toContain('pro')
+  expect(registered.agents.map(a => String(a.prompt)).join('\n')).toContain('a second Claude account (Pro plan)')
+  // The header counts follow PROVIDER_ORDER: Claude, then Claude Pro, then Codex.
+  const ui = await $.ui.mount({ plugin: 'orchestra', surface: 'desktop', ...PANE } as never)
+  expect(await ui.find({ type: 'Text', text: /3 running · Claude 1 · Claude Pro 1 · Codex 1/ })).toBeDefined()
+  await ui.unmount()
+  release()
+  await settle()
+})
+
+test('the Quotas card tells that pro has no reading until a pro run reports one', async ($, on) => {
+  await bootPro($, on, () => ({ lines: [] }))
+  const ui = await $.ui.mount({ plugin: 'orchestra', surface: 'desktop', ...PANE } as never)
+  expect(await ui.find({ type: 'Text', text: /no reading yet: each pro run reports its 5-hour and weekly usage/ })).toBeDefined()
+  await ui.unmount()
+})
+
+test('expandAll opens Claude Pro without shutting Claude, because its title match ends at the title', async ($, on) => {
+  const { release } = await bootThree($, on)
+  const ui = await $.ui.mount({ plugin: 'orchestra', surface: 'desktop', ...PANE } as never)
+  // Claude open and Claude Pro closed is the case a loose "^▸ Claude" got wrong: it matched "▸ Claude Pro" and toggled Claude shut.
+  await ui.press({ key: 'fold-claude' })
+  expect(await ui.find({ type: 'Text', text: /^▾ Claude(?: ·|$)/ })).toBeDefined()
+  expect(await ui.find({ type: 'Text', text: /^▸ Claude Pro(?: ·|$)/ })).toBeDefined()
+  await expandAll(ui)
+  expect(await ui.find({ type: 'Text', text: /^▾ Claude(?: ·|$)/ })).toBeDefined()
+  expect(await ui.find({ type: 'Text', text: /^▾ Claude Pro(?: ·|$)/ })).toBeDefined()
+  await ui.unmount()
+  release()
+  await settle()
+})
+
+test('a pro window at 100 percent whose reset has passed does not block pro, and an allowed_warning window is not full', async ($, on) => {
+  let n = 0
+  // Run 1: the 5-hour window reads full but its reset (22:40 UTC) is long past at 2027 time; the clock starts after it.
+  const { clock } = await bootPro($, on, () => ({
+    lines: [PRO_INIT, ++n === 1 ? proRate(1, 0.4) : proRate(0.2, 0.9, 'allowed_warning'), PRO_TEXT, PRO_RESULT],
+  }))
+  await clock.advance(5 * 3_600_000) // 23:00 UTC, past the 22:40 reset
+  await $.tool.call({ tool: 'mcp__orchestra__delegate', provider: 'pro', model: 'haiku', label: 'pro-1', task: 'x' } as never)
+  await settle()
+  const free = await $.tool.call({ tool: 'mcp__orchestra__delegate', provider: 'pro', model: 'haiku', label: 'pro-2', task: 'x' } as never)
+  expect(String(free.result)).toContain('Started Claude Pro agent "pro-2"')
+  await settle()
+  // Run 2 reported the 5-hour window as allowed_warning at 20 percent, which is not full: no block.
+  const third = await $.tool.call({ tool: 'mcp__orchestra__delegate', provider: 'pro', model: 'haiku', label: 'pro-3', task: 'x' } as never)
+  expect(String(third.result)).toContain('Started Claude Pro agent "pro-3"')
+  await settle()
+})
+
+test('a read-only pro run that still tries a Write claims no file, and a window with a warning status shows its utilization and does not block pro', async ($, on) => {
+  let n = 0
+  let release = () => {}
+  const gate = new Promise<void>(resolve => (release = resolve))
+  await bootPro($, on, () =>
+    n++ === 0
+      ? { lines: [PRO_INIT, PRO_WRITE], gate, after: [PRO_TEXT, PRO_RESULT] }
+      : { lines: [PRO_INIT, proRate(0.85, 0.4, 'allowed_warning'), PRO_TEXT, PRO_RESULT] },
+  )
+  await $.tool.call({ tool: 'mcp__orchestra__delegate', provider: 'pro', model: 'haiku', write: false, label: 'pro-ro', task: 'x' } as never)
+  await settle(20)
+  // The CLI refuses the disabled Write, so the pane shows the attempt but no edit, and no path is claimed.
+  const ui = await $.ui.mount({ plugin: 'orchestra', surface: 'desktop', ...PANE } as never)
+  await expandAll(ui)
+  expect(await ui.find({ type: 'Text', text: /now: Write probe\/nota\.txt/ })).toBeDefined()
+  expect(await ui.find({ type: 'Text', text: /✎ edits/ })).toBeUndefined()
+  await ui.unmount()
+  release()
+  await settle()
+  const board = String((await $.tool.call({ tool: 'mcp__orchestra__board', action: 'read' } as never)).result)
+  expect(board).not.toContain('editing nota.txt')
+  // Run 2: the 5-hour window carries a warning status at 0.85: it reads 85 percent and pro still starts.
+  await $.tool.call({ tool: 'mcp__orchestra__delegate', provider: 'pro', model: 'haiku', label: 'pro-w', task: 'x' } as never)
+  await settle()
+  const next = await $.tool.call({ tool: 'mcp__orchestra__delegate', provider: 'pro', model: 'haiku', label: 'pro-n', task: 'x' } as never)
+  expect(String(next.result)).toContain('Started Claude Pro agent "pro-n"')
+  const ui2 = await $.ui.mount({ plugin: 'orchestra', surface: 'desktop', ...PANE } as never)
+  expect(await ui2.find({ type: 'Text', text: /^5h .*85% used/ })).toBeDefined()
+  await ui2.unmount()
 })
