@@ -6,7 +6,7 @@
 
 **A team of AI agents that works like a senior engineer who wastes nothing.**
 
-orchestra is a mod (plugin) for [Claude Code](https://claude.com/claude-code). It hands each part of a task to the cheapest model that does that part well. That can be a Claude subagent or an agent from another CLI you have installed: Codex, Antigravity/Gemini, OpenCode, GitHub Copilot or Kimi. The agents coordinate without stepping on each other, and one pane shows you everything they do.
+orchestra is a mod (plugin) for [Claude Code](https://claude.com/claude-code). It hands each part of a task to the cheapest model that does that part well. That can be a Claude subagent or an agent from another CLI you have installed: Codex, Antigravity/Gemini, OpenCode, GitHub Copilot, Kimi or a second Claude account (Claude Pro, signed in to the `claude` CLI). The agents coordinate without stepping on each other, and one pane shows you everything they do.
 
 The repository also contains:
 
@@ -32,10 +32,10 @@ The repository also contains:
    - how hard it is;
    - how much context it needs;
    - whether it needs the chat's own tools;
-   - cost: free models first, then other plans' quotas, then your Claude Code limits last.
+   - cost: free models first, then other plans' quotas, then a second Claude account if you have one, then your Claude Code limits last.
 
    **If you name a model, that model is used.**
-2. **External agents in the background.** The `delegate` tool runs Codex, AGY, OpenCode, Copilot or Kimi on a self-contained task. It claims the agent's files and follows its activity live. When the agent finishes, its report goes to `.orchestra/reports/`. Optionally, a *different* model reviews the work.
+2. **External agents in the background.** The `delegate` tool runs Codex, AGY, OpenCode, Copilot, Kimi or `pro` (a second Claude account) on a self-contained task. It claims the agent's files and follows its activity live. When the agent finishes, its report goes to `.orchestra/reports/`. Optionally, a *different* model reviews the work.
 3. **Coordination.** The agents share three things:
    - a board (the `board` tool, plus `.orchestra/BOARD.md` for external agents), where they message each other or a whole group;
    - a guard that stops two agents from editing the same file at once;
@@ -54,7 +54,21 @@ The repository also contains:
 ### Requirements
 
 - **A recent Claude Code with mod support** (plugin hooks modules). Tested on 2.1.318.
-- **Optional:** any of these CLIs, signed in by you: `codex`, `agy` (Antigravity), `opencode`, `copilot`, `kimi`. The mod ignores the ones you don't have, and it works with Claude alone.
+- **Optional:** any of these CLIs, signed in by you: `codex`, `agy` (Antigravity), `opencode`, `copilot`, `kimi`, plus `claude` signed in with a second account (see below). The mod ignores the ones you don't have, and it works with Claude alone.
+
+### Optional: a second Claude account (`pro`)
+
+The `pro` provider runs the official `claude` CLI under its own config folder, `~/.claude-pro`, so it spends that account's 5-hour and weekly limits instead of this chat's. Set it up once:
+
+```bash
+curl -fsSL https://claude.ai/install.sh | bash
+```
+
+```bash
+CLAUDE_CONFIG_DIR=~/.claude-pro claude
+```
+
+Run `/login` there with the second account. The mod offers `pro` only when `claude` is installed and `~/.claude-pro` exists. For it, the mod unsets `ANTHROPIC_API_KEY` (so a run never bills the API), runs it in auto permission mode, and reads its usage from each run. Pro limits are small: short tasks only. It is still Claude, so reviews of Claude-written work go to another provider. Details: [Log in with multiple accounts](https://code.claude.com/docs/en/authentication).
 
 ### Install in Claude Code
 
@@ -167,7 +181,7 @@ MIT. See [LICENSE](LICENSE).
 
 **Un equipo de agentes de IA que trabaja como un ingeniero senior que no desperdicia nada.**
 
-orchestra es un mod (plugin) para [Claude Code](https://claude.com/claude-code). Reparte cada parte de una tarea al modelo que mejor la hace, empezando por el más barato. Puede usar subagentes de Claude o los agentes de otras CLIs que tengas instaladas: Codex, Antigravity/Gemini, OpenCode, GitHub Copilot o Kimi. Hace que esos agentes se coordinen sin pisarse y te lo muestra todo en un panel.
+orchestra es un mod (plugin) para [Claude Code](https://claude.com/claude-code). Reparte cada parte de una tarea al modelo que mejor la hace, empezando por el más barato. Puede usar subagentes de Claude o los agentes de otras CLIs que tengas instaladas: Codex, Antigravity/Gemini, OpenCode, GitHub Copilot, Kimi o una segunda cuenta de Claude (Claude Pro, con la sesión iniciada en la CLI `claude`). Hace que esos agentes se coordinen sin pisarse y te lo muestra todo en un panel.
 
 Lo acompañan dos cosas:
 
@@ -193,10 +207,10 @@ Lo acompañan dos cosas:
    - la dificultad;
    - el contexto que necesita;
    - si hacen falta las herramientas del chat;
-   - el coste: lo gratis primero, luego las cuotas de otros planes y al final tus límites de Claude Code.
+   - el coste: lo gratis primero, luego las cuotas de otros planes, luego una segunda cuenta de Claude si tienes y al final tus límites de Claude Code.
 
    **Si tú nombras un modelo, se usa ese.**
-2. **Agentes externos en segundo plano.** La herramienta `delegate` lanza Codex, AGY, OpenCode, Copilot o Kimi con una tarea autocontenida, les reserva sus archivos y sigue su actividad en vivo. Al terminar, el agente deja un informe en `.orchestra/reports/`. Opcionalmente, un modelo *distinto* revisa su trabajo.
+2. **Agentes externos en segundo plano.** La herramienta `delegate` lanza Codex, AGY, OpenCode, Copilot, Kimi o `pro` (una segunda cuenta de Claude) con una tarea autocontenida, les reserva sus archivos y sigue su actividad en vivo. Al terminar, el agente deja un informe en `.orchestra/reports/`. Opcionalmente, un modelo *distinto* revisa su trabajo.
 3. **Coordinación:**
    - Un tablero compartido (`board`, y `.orchestra/BOARD.md` para los agentes externos) donde los agentes se escriben entre sí o a un grupo.
    - Un guard que impide que dos agentes editen el mismo archivo a la vez.
@@ -221,7 +235,21 @@ Lo acompañan dos cosas:
 ### Requisitos
 
 - **Claude Code** reciente con soporte de mods (módulos de hooks de plugins). Probado en 2.1.318.
-- **Opcional:** cualquiera de estas CLIs, con la sesión iniciada por ti: `codex`, `agy` (Antigravity), `opencode`, `copilot`, `kimi`. Las que no tengas se ignoran; el mod funciona solo con Claude.
+- **Opcional:** cualquiera de estas CLIs, con la sesión iniciada por ti: `codex`, `agy` (Antigravity), `opencode`, `copilot`, `kimi`, y `claude` con una segunda cuenta (ver abajo). Las que no tengas se ignoran; el mod funciona solo con Claude.
+
+### Opcional: una segunda cuenta de Claude (`pro`)
+
+El proveedor `pro` ejecuta la CLI oficial `claude` con su propia carpeta de configuración, `~/.claude-pro`, y gasta los límites de 5 h y semanal de esa cuenta en vez de los de este chat. Se prepara una sola vez:
+
+```bash
+curl -fsSL https://claude.ai/install.sh | bash
+```
+
+```bash
+CLAUDE_CONFIG_DIR=~/.claude-pro claude
+```
+
+Ahí haz `/login` con la segunda cuenta. El mod ofrece `pro` solo si `claude` está instalada y existe `~/.claude-pro`. Para ella, el mod quita `ANTHROPIC_API_KEY` (así ninguna ejecución cobra a la API), la corre en modo de permisos automático y lee su uso de cada ejecución. Los límites de Pro son pequeños: solo tareas cortas. Sigue siendo Claude, así que las revisiones de trabajo escrito por Claude van a otro proveedor. Detalles: [Log in with multiple accounts](https://code.claude.com/docs/en/authentication).
 
 ### Instalación en Claude Code
 
