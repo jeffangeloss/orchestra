@@ -6,7 +6,7 @@
 
 **A team of AI agents that works like a senior engineer who wastes nothing.**
 
-orchestra is a mod (plugin) for [Claude Code](https://claude.com/claude-code). It hands each part of a task to the cheapest model that does that part well. That can be a Claude subagent or an agent from another CLI you have installed: Codex, Antigravity/Gemini, OpenCode, GitHub Copilot, Kimi or a second Claude account (Claude Pro, signed in to the `claude` CLI). The agents coordinate without stepping on each other, and one pane shows you everything they do.
+orchestra is a mod (plugin) for [Claude Code](https://claude.com/claude-code). It hands each part of a task to the cheapest model that does that part well. That can be a Claude subagent or an agent from another CLI you have installed: Codex, Antigravity/Gemini, OpenCode, GitHub Copilot, Kimi, a second Google account on Antigravity (`agy2`) or a second Claude account (Claude Pro, signed in to the `claude` CLI). The agents coordinate without stepping on each other, and one pane shows you everything they do.
 
 The repository also contains:
 
@@ -32,10 +32,10 @@ The repository also contains:
    - how hard it is;
    - how much context it needs;
    - whether it needs the chat's own tools;
-   - cost: free models first, then other plans' quotas, then a second Claude account if you have one, then your Claude Code limits last.
+   - cost: free models first, then other plans' quotas, then a second Google or Claude account if you have one, then your Claude Code limits last.
 
    **If you name a model, that model is used.**
-2. **External agents in the background.** The `delegate` tool runs Codex, AGY, OpenCode, Copilot, Kimi or `pro` (a second Claude account) on a self-contained task. It claims the agent's files and follows its activity live. When the agent finishes, its report goes to `.orchestra/reports/`. Optionally, a *different* model reviews the work.
+2. **External agents in the background.** The `delegate` tool runs Codex, AGY, OpenCode, Copilot, Kimi, `agy2` (a second Google account on Antigravity) or `pro` (a second Claude account) on a self-contained task. It claims the agent's files and follows its activity live. When the agent finishes, its report goes to `.orchestra/reports/`. Optionally, a *different* model reviews the work.
 3. **Coordination.** The agents share three things:
    - a board (the `board` tool, plus `.orchestra/BOARD.md` for external agents), where they message each other or a whole group;
    - a guard that stops two agents from editing the same file at once;
@@ -54,7 +54,7 @@ The repository also contains:
 ### Requirements
 
 - **A recent Claude Code with mod support** (plugin hooks modules). Tested on 2.1.318.
-- **Optional:** any of these CLIs, signed in by you: `codex`, `agy` (Antigravity), `opencode`, `copilot`, `kimi`, plus `claude` signed in with a second account (see below). The mod ignores the ones you don't have, and it works with Claude alone.
+- **Optional:** any of these CLIs, signed in by you: `codex`, `agy` (Antigravity), `opencode`, `copilot`, `kimi`, plus `agy` and `claude` signed in with a second account (see below). The mod ignores the ones you don't have, and it works with Claude alone.
 
 ### Optional: a second Claude account (`pro`)
 
@@ -69,6 +69,20 @@ CLAUDE_CONFIG_DIR=~/.claude-pro claude
 ```
 
 Run `/login` there with the second account. The mod offers `pro` only when `claude` is installed and `~/.claude-pro` exists. For it, the mod unsets `ANTHROPIC_API_KEY` (so a run never bills the API), runs it in auto permission mode, and reads its usage from each run. Pro limits are small: short tasks only. It is still Claude, so reviews of Claude-written work go to another provider. Details: [Log in with multiple accounts](https://code.claude.com/docs/en/authentication).
+
+### Optional: a second Google account (`agy2`)
+
+The `agy2` provider runs the same `agy` CLI and models as `agy`, but with `HOME=~/.agy2`, so a second Google account adds its own Antigravity quota. Set it up once:
+
+```bash
+mkdir -p ~/.agy2
+```
+
+```bash
+HOME=~/.agy2 agy
+```
+
+Sign in there with the second Google account. Optionally, `ln -s ~/.gitconfig ~/.agy2/.gitconfig` so its git commands see your identity. The mod offers `agy2` only when `~/.agy2` exists and is signed in. Since `agy2` runs with `HOME=~/.agy2`, `~` in its commands points there. `agy` and `agy2` are one pool: each keeps its own catalog, blocks and usage, and the mod sends work to whichever has room.
 
 ### Install in Claude Code
 
@@ -181,7 +195,7 @@ MIT. See [LICENSE](LICENSE).
 
 **Un equipo de agentes de IA que trabaja como un ingeniero senior que no desperdicia nada.**
 
-orchestra es un mod (plugin) para [Claude Code](https://claude.com/claude-code). Reparte cada parte de una tarea al modelo que mejor la hace, empezando por el más barato. Puede usar subagentes de Claude o los agentes de otras CLIs que tengas instaladas: Codex, Antigravity/Gemini, OpenCode, GitHub Copilot, Kimi o una segunda cuenta de Claude (Claude Pro, con la sesión iniciada en la CLI `claude`). Hace que esos agentes se coordinen sin pisarse y te lo muestra todo en un panel.
+orchestra es un mod (plugin) para [Claude Code](https://claude.com/claude-code). Reparte cada parte de una tarea al modelo que mejor la hace, empezando por el más barato. Puede usar subagentes de Claude o los agentes de otras CLIs que tengas instaladas: Codex, Antigravity/Gemini, OpenCode, GitHub Copilot, Kimi, una segunda cuenta de Google en Antigravity (`agy2`) o una segunda cuenta de Claude (Claude Pro, con la sesión iniciada en la CLI `claude`). Hace que esos agentes se coordinen sin pisarse y te lo muestra todo en un panel.
 
 Lo acompañan dos cosas:
 
@@ -207,10 +221,10 @@ Lo acompañan dos cosas:
    - la dificultad;
    - el contexto que necesita;
    - si hacen falta las herramientas del chat;
-   - el coste: lo gratis primero, luego las cuotas de otros planes, luego una segunda cuenta de Claude si tienes y al final tus límites de Claude Code.
+   - el coste: lo gratis primero, luego las cuotas de otros planes, luego una segunda cuenta de Google o de Claude si tienes y al final tus límites de Claude Code.
 
    **Si tú nombras un modelo, se usa ese.**
-2. **Agentes externos en segundo plano.** La herramienta `delegate` lanza Codex, AGY, OpenCode, Copilot, Kimi o `pro` (una segunda cuenta de Claude) con una tarea autocontenida, les reserva sus archivos y sigue su actividad en vivo. Al terminar, el agente deja un informe en `.orchestra/reports/`. Opcionalmente, un modelo *distinto* revisa su trabajo.
+2. **Agentes externos en segundo plano.** La herramienta `delegate` lanza Codex, AGY, OpenCode, Copilot, Kimi, `agy2` (una segunda cuenta de Google en Antigravity) o `pro` (una segunda cuenta de Claude) con una tarea autocontenida, les reserva sus archivos y sigue su actividad en vivo. Al terminar, el agente deja un informe en `.orchestra/reports/`. Opcionalmente, un modelo *distinto* revisa su trabajo.
 3. **Coordinación:**
    - Un tablero compartido (`board`, y `.orchestra/BOARD.md` para los agentes externos) donde los agentes se escriben entre sí o a un grupo.
    - Un guard que impide que dos agentes editen el mismo archivo a la vez.
@@ -235,7 +249,7 @@ Lo acompañan dos cosas:
 ### Requisitos
 
 - **Claude Code** reciente con soporte de mods (módulos de hooks de plugins). Probado en 2.1.318.
-- **Opcional:** cualquiera de estas CLIs, con la sesión iniciada por ti: `codex`, `agy` (Antigravity), `opencode`, `copilot`, `kimi`, y `claude` con una segunda cuenta (ver abajo). Las que no tengas se ignoran; el mod funciona solo con Claude.
+- **Opcional:** cualquiera de estas CLIs, con la sesión iniciada por ti: `codex`, `agy` (Antigravity), `opencode`, `copilot`, `kimi`, y `agy` y `claude` con una segunda cuenta (ver abajo). Las que no tengas se ignoran; el mod funciona solo con Claude.
 
 ### Opcional: una segunda cuenta de Claude (`pro`)
 
@@ -250,6 +264,20 @@ CLAUDE_CONFIG_DIR=~/.claude-pro claude
 ```
 
 Ahí haz `/login` con la segunda cuenta. El mod ofrece `pro` solo si `claude` está instalada y existe `~/.claude-pro`. Para ella, el mod quita `ANTHROPIC_API_KEY` (así ninguna ejecución cobra a la API), la corre en modo de permisos automático y lee su uso de cada ejecución. Los límites de Pro son pequeños: solo tareas cortas. Sigue siendo Claude, así que las revisiones de trabajo escrito por Claude van a otro proveedor. Detalles: [Log in with multiple accounts](https://code.claude.com/docs/en/authentication).
+
+### Opcional: una segunda cuenta de Google (`agy2`)
+
+El proveedor `agy2` ejecuta la misma CLI `agy` y los mismos modelos que `agy`, pero con `HOME=~/.agy2`, así que una segunda cuenta de Google suma su propia cuota de Antigravity. Se prepara una sola vez:
+
+```bash
+mkdir -p ~/.agy2
+```
+
+```bash
+HOME=~/.agy2 agy
+```
+
+Ahí inicia sesión con la segunda cuenta de Google. Opcionalmente, `ln -s ~/.gitconfig ~/.agy2/.gitconfig` para que sus comandos de git vean tu identidad. El mod ofrece `agy2` solo si existe `~/.agy2` y tiene la sesión iniciada. Como `agy2` corre con `HOME=~/.agy2`, `~` en sus comandos apunta ahí. `agy` y `agy2` son un solo fondo común: cada una conserva su catálogo, sus bloqueos y su uso, y el mod manda el trabajo a la que tenga margen.
 
 ### Instalación en Claude Code
 
