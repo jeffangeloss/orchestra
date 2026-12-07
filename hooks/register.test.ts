@@ -6,7 +6,7 @@ const PANE = {
   props: { title: 'Orchestra', isFocused: false, bodyColumns: 60, placement: 'dock', scroll: { offset: 0, bodyRows: 30 } },
 } as const
 
-const FOLDS: Record<string, string> = { claude: 'Claude', pro: 'Claude Pro', codex: 'Codex', agy: 'Gemini (AGY)', opencode: 'OpenCode', copilot: 'Copilot', kimi: 'Kimi', activity: 'Activity' }
+const FOLDS: Record<string, string> = { claude: 'Claude', pro: 'Claude Pro', codex: 'Codex', agy: 'Gemini (AGY)', agy2: 'Gemini (AGY 2)', opencode: 'OpenCode', copilot: 'Copilot', kimi: 'Kimi', activity: 'Activity' }
 const esc = (text: string) => text.replace(/[()]/g, '\\$&')
 
 /** Opens every folded provider (and Activity) the pane shows; an open one stays open. */
@@ -1120,7 +1120,7 @@ const bootThree = async ($: Env, on: On) => {
 test('the routing prompt, the delegate tool and the agent brief name the pro account, and the pane lists it right after Claude', async ($, on) => {
   const { registered, release } = await bootThree($, on)
   const text = await routingOf($)
-  expect(text).toContain("Cost: OpenCode is free; Copilot spends premium requests; Codex, agy, Kimi and pro spend their own plans; Claude subagents spend this chat's limits.")
+  expect(text).toContain("Cost: OpenCode is free; Copilot spends premium requests; Codex, agy, agy2, Kimi and pro spend their own plans; Claude subagents spend this chat's limits.")
   expect(text).toContain('then pro (a second Claude account, its own small limits); then a Claude Code subagent (orchestra:*)')
   expect(text).toMatch(/- claude: [^\n]*\n- pro: /)
   const delegate = registered.tools.find(t => t.name === 'delegate')
@@ -1204,4 +1204,313 @@ test('a read-only pro run that still tries a Write claims no file, and a window 
   const ui2 = await $.ui.mount({ plugin: 'orchestra', surface: 'desktop', ...PANE } as never)
   expect(await ui2.find({ type: 'Text', text: /^5h .*85% used/ })).toBeDefined()
   await ui2.unmount()
+})
+
+// --- agy2: the Antigravity CLI on a second Google account (HOME=~/.agy2) ------------------------------------
+const AGY2_CHECK = '[ -d "$HOME/.agy2" ] && HOME="$HOME/.agy2" agy models'
+const AGY_SIGN_IN = 'Error: Please sign in to view available models. Launch the CLI without arguments to sign in.\n'
+const AGY2_HOME = ['/bin/sh', '-c', 'HOME="$HOME/.agy2" exec "$0" "$@"', 'agy']
+const AGY_OK = [{ event: 'init', init: { model: 'gemini-4-hydrogen-high' } }, { event: 'result', result: { status: 'SUCCESS', response: 'Wrote docs/survey.md' } }]
+const AGY2_MODELS = [
+  { provider: 'agy2', id: 'gemini-4-hydrogen-high', name: 'Hydrogen H', window: 1_000_000, efforts: [] },
+  { provider: 'agy2', id: 'claude-sonnet-5-5', name: 'Sonnet', window: 200_000, efforts: ['low', 'medium', 'high'] },
+]
+const AGY_MODEL = { provider: 'agy', id: 'gemini-4-hydrogen-high', name: 'Hydrogen H', window: 1_000_000, efforts: [] }
+
+test('the agy2 models are read with HOME=~/.agy2 and listed only while that account is signed in', async ($, on) => {
+  memoryFs(on)
+  mock.clock(on, { now: PRO_NOW })
+  mock.store(on)
+  let state: 'out-1' | 'out-0' | 'in' = 'out-1'
+  const checks: string[] = []
+  on('process.run', (_$, e) => {
+    const cmd = e.argv.join(' ')
+    const second = cmd.includes('.agy2') && cmd.includes('agy models')
+    if (second) checks.push(cmd)
+    // Signed out, agy models only says so: with exit 1 or with exit 0. The first account answers with its own list.
+    const stdout = second ? (state === 'in' ? 'gemini-4-hydrogen-high\tGemini 4 Hydrogen (High)\nclaude-sonnet-5-5\tClaude Sonnet 5.5\n' : AGY_SIGN_IN) : cmd.includes('agy models') ? 'gemini-4-argon-low\tGemini 4 Argon\n' : ''
+    return { value: { exitCode: second ? (state === 'out-1' ? 1 : 0) : stdout ? 0 : 1, stdout, stderr: '', isStdoutTruncated: false, isStderrTruncated: false } } as never
+  })
+  for (const name of ['agent.register', 'tool.register', 'command.register'] as const) on(name, () => ({ value: undefined }) as never)
+  on('ui.open', () => ({ value: { isPlaced: true } }) as never)
+  on('session.usage', () => ({ value: { rateLimits: [], context: { window: 200_000 } } }) as never)
+  on('session.start', () => ({ cwd: '/p' }) as never)
+  on('prompt.compose', () => ({ sections: [] }) as never)
+  await $.session.start({ source: 'startup', cwd: '/p' } as never)
+  expect(checks[0]).toContain(AGY2_CHECK)
+  expect(await routingOf($)).toContain('- agy2: not installed or not signed in on this machine; do not use it.')
+  const none = await $.tool.call({ tool: 'mcp__orchestra__delegate', provider: 'agy2', task: 'x' } as never)
+  expect(String(none.result)).toContain('agy2 is not installed')
+
+  state = 'out-0'
+  await $.tool.call({ tool: 'mcp__orchestra__delegate', action: 'probe', provider: 'agy2' } as never).catch(() => {})
+  expect(await routingOf($)).toContain('- agy2: not installed or not signed in on this machine; do not use it.')
+
+  state = 'in'
+  await $.tool.call({ tool: 'mcp__orchestra__delegate', action: 'probe', provider: 'agy2' } as never).catch(() => {})
+  const text = await routingOf($)
+  expect(text).toMatch(/- agy: gemini-4-argon-low \(1000k[^\n]*\n- agy2: gemini-4-hydrogen-high \(1000k[^\n]*claude-sonnet-5-5 \(200k; effort low\|medium\|high/)
+  expect(text).toContain('agy2:gemini-4-hydrogen-high')
+  const wrong = await $.tool.call({ tool: 'mcp__orchestra__delegate', provider: 'agy2', model: 'gemini-4-argon-low', task: 'x' } as never)
+  expect(String(wrong.result)).toContain('agy2 has no model "gemini-4-argon-low". Available: gemini-4-hydrogen-high, claude-sonnet-5-5.')
+})
+
+test('a probe that sees an agy2 model answer again lifts the agy2 blocks and leaves the first account blocked', async ($, on) => {
+  memoryFs(on)
+  mock.clock(on, { now: PRO_NOW })
+  const hold = (reason: string) => ({ reason, until: PRO_NOW + 72 * 3_600_000, kind: 'refused', at: PRO_NOW - 3_600_000 })
+  const blocked = {
+    agy2: hold('auth_error: sign in again to use Antigravity'),
+    'agy2:gemini-4-hydrogen-high': hold('Your AI credits balance is too low to continue.'),
+    agy: hold('auth_error: sign in again to use Antigravity'),
+    'agy:gemini-4-hydrogen-high': hold('Your AI credits balance is too low to continue.'),
+  }
+  // The store is read back below, so this test keeps its own instead of mock.store.
+  const kv = new Map<string, unknown>([['blocked', blocked]])
+  on('store.get', (_$, e) => ({ value: kv.get(e.key) }) as never)
+  on('store.set', (_$, e) => (kv.set(e.key, e.value), { value: undefined }) as never)
+  on('process.run', (_$, e) => {
+    const cmd = e.argv.join(' ')
+    const stdout = cmd.includes('--model')
+      ? `${AGY_OK.map(l => JSON.stringify(l)).join('\n')}\n`
+      : cmd.includes('agy models')
+        ? 'gemini-4-hydrogen-high\tGemini 4 Hydrogen (High)\n'
+        : ''
+    return { value: { exitCode: stdout ? 0 : 1, stdout, stderr: '', isStdoutTruncated: false, isStderrTruncated: false } } as never
+  })
+  for (const name of ['agent.register', 'tool.register', 'command.register'] as const) on(name, () => ({ value: undefined }) as never)
+  on('ui.open', () => ({ value: { isPlaced: true } }) as never)
+  on('session.usage', () => ({ value: { rateLimits: [], context: { window: 200_000 } } }) as never)
+  on('session.start', () => ({ cwd: '/p' }) as never)
+  on('session.cwd', () => ({ value: '/p' }) as never)
+  on('prompt.compose', () => ({ sections: [] }) as never)
+  await $.session.start({ source: 'startup', cwd: '/p' } as never)
+  const probed = await $.tool.call({ tool: 'mcp__orchestra__delegate', action: 'probe', provider: 'agy2' } as never)
+  expect(String(probed.result)).toContain('ok      agy2:gemini-4-hydrogen-high')
+  // Only the account that answered is freed; the first account's blocks stay.
+  expect(Object.keys((kv.get('blocked') as Record<string, unknown>) ?? {}).sort()).toEqual(['agy', 'agy:gemini-4-hydrogen-high'])
+})
+
+test('an agy2 task runs the agy argv under HOME=~/.agy2, with the prompt as an argument and the model and effort as for agy', async ($, on) => {
+  const { runs } = await bootPro($, on, () => ({ lines: AGY_OK }), [...AGY2_MODELS, AGY_MODEL])
+  const started = await $.tool.call({ tool: 'mcp__orchestra__delegate', provider: 'agy2', model: 'gemini-4-hydrogen-high', label: 'second', task: 'Survey the repo; echo "$(rm -rf x)"' } as never)
+  expect(String(started.result)).toContain('Started Gemini (AGY 2) agent "second" (id agy2-1, model gemini-4-hydrogen-high, effort high)')
+  await settle()
+  // viaShell wraps the shell script: zsh -lc 'exec "$0" "$@"' /bin/sh -c <script> agy ...
+  const argv = runs[0] ?? []
+  expect(argv.slice(0, 3)).toEqual(['/bin/zsh', '-lc', 'exec "$0" "$@"'])
+  expect(argv.slice(3, 7)).toEqual(AGY2_HOME)
+  expect(argv[7]).toBe('-p')
+  expect(argv[8]).toContain('Survey the repo; echo "$(rm -rf x)"')
+  expect(argv[5]).not.toContain('Survey')
+  // Like agy, it writes its own report file.
+  expect(argv[8]).toContain('Write your complete report to')
+  // The effort sits in a Gemini id, so there is no --effort; the others take one.
+  expect(argv.slice(9)).toEqual(['--output-format', 'stream-json', '--mode', 'accept-edits', '--sandbox', '--dangerously-skip-permissions', '--model', 'gemini-4-hydrogen-high'])
+
+  const withEffort = await $.tool.call({ tool: 'mcp__orchestra__delegate', provider: 'agy2', model: 'claude-sonnet-5-5', effort: 'medium', label: 'second-b', task: 'Read' } as never)
+  expect(String(withEffort.result)).toContain('effort medium')
+  await settle()
+  expect((runs[1] ?? []).slice(3, 7)).toEqual(AGY2_HOME)
+  expect((runs[1] ?? []).slice(-4)).toEqual(['--model', 'claude-sonnet-5-5', '--effort', 'medium'])
+
+  // The first account keeps the plain agy argv.
+  await $.tool.call({ tool: 'mcp__orchestra__delegate', provider: 'agy', model: 'gemini-4-hydrogen-high', label: 'first', task: 'Read' } as never)
+  await settle()
+  expect((runs[2] ?? []).slice(0, 5)).toEqual(['/bin/zsh', '-lc', 'exec "$0" "$@"', 'agy', '-p'])
+
+  // An effort asked with a model that already carries its effort in the id is dropped, as for agy: no --effort, the id's effort is reported.
+  const inId = await $.tool.call({ tool: 'mcp__orchestra__delegate', provider: 'agy2', model: 'gemini-4-hydrogen-high', effort: 'low', label: 'second-c', task: 'Read' } as never)
+  expect(String(inId.result)).toContain('effort high')
+  await settle()
+  const dropped = runs[3] ?? []
+  expect(dropped.slice(3, 7)).toEqual(AGY2_HOME)
+  expect(dropped).not.toContain('--effort')
+  expect(dropped.slice(-2)).toEqual(['--model', 'gemini-4-hydrogen-high'])
+})
+
+test('a Gemini id ending in -xhigh carries its effort: no --effort for agy or agy2, and the started message shows xhigh', async ($, on) => {
+  const xhigh = (provider: string) => ({ provider, id: 'gemini-4-hydrogen-xhigh', name: 'Hydrogen X', window: 1_000_000, efforts: [] })
+  const { runs } = await bootPro($, on, () => ({ lines: AGY_OK }), [xhigh('agy'), xhigh('agy2')])
+  for (const provider of ['agy', 'agy2']) {
+    const started = await $.tool.call({ tool: 'mcp__orchestra__delegate', provider, model: 'gemini-4-hydrogen-xhigh', effort: 'low', label: `${provider}-x`, task: 'Read' } as never)
+    expect(String(started.result)).toContain('effort xhigh')
+    await settle()
+    const argv = runs[runs.length - 1] ?? []
+    expect(argv).not.toContain('--effort')
+    expect(argv.slice(-2)).toEqual(['--model', 'gemini-4-hydrogen-xhigh'])
+  }
+})
+
+test('an agy2 run streams into the pane under Gemini (AGY 2), next to Gemini (AGY), and its answer reaches the board', async ($, on) => {
+  let release = () => {}
+  const gate = new Promise<void>(resolve => (release = resolve))
+  const step = { conversation_id: 'c', step_index: 2, state: 'ACTIVE', step_type: 'tool', tool_name: 'write_to_file', tool_info: { parameters: { TargetFile: '/p/docs/survey.md' } } }
+  await bootPro($, on, () => ({ lines: [AGY_OK[0]!, { event: 'step_update', step_update: step }], gate, after: [AGY_OK[1]!] }), [...AGY2_MODELS, AGY_MODEL, { ...AGY_MODEL, id: 'claude-sonnet-5-5', window: 200_000 }])
+  // No model named: agy2 gets agy's 1M window by default; the first account runs a 200k model.
+  await $.tool.call({ tool: 'mcp__orchestra__delegate', provider: 'agy2', label: 'second', task: 'Survey' } as never)
+  await $.tool.call({ tool: 'mcp__orchestra__delegate', provider: 'agy', model: 'claude-sonnet-5-5', label: 'first', task: 'Read' } as never)
+  await settle(20)
+
+  const ui = await $.ui.mount({ plugin: 'orchestra', surface: 'desktop', ...PANE } as never)
+  // The header counts follow PROVIDER_ORDER: agy2 right after agy.
+  expect(await ui.find({ type: 'Text', text: /2 running · Gemini \(AGY\) 1 · Gemini \(AGY 2\) 1/ })).toBeDefined()
+  // Both folds open on their own titles: "Gemini (AGY)" does not match "Gemini (AGY 2)".
+  await expandAll(ui)
+  expect(await ui.find({ type: 'Text', text: /^▾ Gemini \(AGY\) /})).toBeDefined()
+  expect(await ui.find({ type: 'Text', text: /^▾ Gemini \(AGY 2\) / })).toBeDefined()
+  expect(await ui.find({ type: 'Text', text: /● second/ })).toBeDefined()
+  expect(await ui.find({ type: 'Text', text: /write_to_file docs\/survey\.md/ })).toBeDefined()
+  expect(await ui.find({ type: 'Text', text: /1000k/ })).toBeDefined()
+  await ui.unmount()
+
+  release()
+  await settle()
+  const board = String((await $.tool.call({ tool: 'mcp__orchestra__board', action: 'read' } as never)).result)
+  expect(board).toContain('second → orchestrator: Report:')
+  expect(board).toContain('Wrote docs/survey.md')
+})
+
+const AGY_ROOM = AGY_USAGE.replace('Gemini 4 Argon Weekly Limit [ ░░░░░░░░░░ ] 0.00%', 'Gemini 4 Argon Weekly Limit [ █████░░░░░ ] 50.00%').replace('AI: Out of credits', 'AI: Enabled')
+
+test('agy2 /usage fills its own Quotas card, and a used-up group blocks only the agy2 models in it', async ($, on) => {
+  memoryFs(on)
+  const start = new Date(2099, 10, 18, 2, 0).getTime()
+  mock.clock(on, { now: start })
+  const both = (provider: string) => [
+    { provider, id: 'gemini-4-argon-low', name: 'Argon', window: 1_000_000, efforts: [] },
+    { provider, id: 'gemini-4-hydrogen-high', name: 'Hydrogen', window: 1_000_000, efforts: [] },
+    { provider, id: 'claude-opus-5-5-high', name: 'Opus', window: 200_000, efforts: [] },
+  ]
+  // The store is read back at the end, so this test keeps its own instead of mock.store.
+  const kv = new Map<string, unknown>([
+    // The first account has one Argon model the second lacks: an agy2 group must not reach it.
+    ['catalog', [...both('agy'), { provider: 'agy', id: 'gemini-4-argon-high', name: 'Argon H', window: 1_000_000, efforts: [] }, ...both('agy2')]],
+    // An earlier failed run left agy2's Hydrogen out of credits; its group has room, so the agy2 reading lifts it.
+    ['blocked', { 'agy2:gemini-4-hydrogen-high': { reason: 'Your AI credits balance is too low to continue.', until: start + 72 * 3_600_000, kind: 'credits', at: start - 3_600_000 } }],
+  ])
+  on('store.get', (_$, e) => ({ value: kv.get(e.key) }) as never)
+  on('store.set', (_$, e) => (kv.set(e.key, e.value), { value: undefined }) as never)
+  const runs: { argv: string; stdin?: string }[] = []
+  on('process.run', (_$, e) => {
+    const argv = e.argv.join(' ')
+    runs.push({ argv, stdin: e.init?.stdin })
+    const pty = argv.includes('python3 -I -')
+    // agy2 reads the screen of its own HOME: Argon used up there, with room on the first account.
+    const stdout = pty && argv.includes('.agy2') ? AGY_USAGE : pty && argv.endsWith('agy') ? AGY_ROOM : ''
+    return { value: { exitCode: stdout ? 0 : 1, stdout, stderr: '', isStdoutTruncated: false, isStderrTruncated: false } } as never
+  })
+  for (const name of ['agent.register', 'tool.register', 'command.register'] as const) on(name, () => ({ value: undefined }) as never)
+  on('ui.open', () => ({ value: { isPlaced: true } }) as never)
+  on('session.usage', () => ({ value: { rateLimits: [], context: { window: 200_000 } } }) as never)
+  on('session.start', () => ({ cwd: '/p' }) as never)
+  on('session.cwd', () => ({ value: '/p' }) as never)
+  on('prompt.submit', (_$, e) => ({ text: e.text }) as never)
+  on('prompt.compose', () => ({ sections: [] }) as never)
+  on('process.spawn', async function* () {
+    yield { stream: 'stdout' as const, text: `${JSON.stringify(AGY_OK[1])}\n` }
+    return { value: { code: 0, signal: null } } as never
+  })
+  await $.session.start({ source: 'startup', cwd: '/p' } as never)
+  await new Promise(resolve => setTimeout(resolve, 30))
+
+  // The usage screen runs in a pseudo-terminal from the home folder, agy under the account's HOME.
+  const second = runs.find(r => r.argv.includes('.agy2') && r.argv.includes('python3 -I -'))
+  expect(second?.argv).toContain('cd ~')
+  expect(second?.argv).toContain('/bin/sh -c HOME="$HOME/.agy2" exec agy')
+  expect(second?.argv).toContain('/usage')
+  expect(second?.stdin).toContain('pty.fork()')
+
+  const ui = await $.ui.mount({ plugin: 'orchestra', surface: 'desktop', ...PANE } as never)
+  expect(await ui.find({ type: 'Text', text: /Gemini \(AGY 2\).*AI credits: out of credits/ })).toBeDefined()
+  expect(await ui.find({ type: 'Text', text: /Gemini \(AGY\) .*AI credits: enabled/ })).toBeDefined()
+  expect(await ui.find({ type: 'Text', text: /gemini-4-argon-low: limited · until Tue 21:37/ })).toBeDefined()
+  await ui.unmount()
+
+  const argon2 = await $.tool.call({ tool: 'mcp__orchestra__delegate', provider: 'agy2', model: 'gemini-4-argon-low', task: 'x' } as never)
+  expect(String(argon2.result)).toContain('Gemini 4 Argon: Week limit used up')
+  expect(String(argon2.result)).toContain('Available: gemini-4-hydrogen-high, claude-opus-5-5-high')
+  // Same model on the first account: still open.
+  const argon1 = await $.tool.call({ tool: 'mcp__orchestra__delegate', provider: 'agy', model: 'gemini-4-argon-low', label: 'argon1', task: 'x' } as never)
+  expect(String(argon1.result)).toContain('Started Gemini (AGY) agent "argon1"')
+
+  const text = await routingOf($)
+  expect(text).toContain('- agy2 Gemini 4 Argon (Gemini 4 Argon): Week used up')
+  expect(text).toContain('- agy2: AI credits: out of credits')
+  expect(text).toContain('- agy: AI credits: enabled')
+  expect(text).toContain('- agy Gemini 4 Argon (Gemini 4 Argon): Week 50%+ used')
+  // The agy2 group blocks the agy2 ids it finds in agy2's own catalog: not the Argon id only the first account has, and not an agy key.
+  const blocks = Object.keys((kv.get('blocked') as Record<string, unknown>) ?? {}).sort()
+  expect(blocks).toEqual(['agy2:gemini-4-argon-low'])
+  await settle()
+})
+
+test('an account-wide refusal on agy2 blocks agy2 alone, and a refused agy2 model retries on a Hydrogen of agy2', async ($, on) => {
+  const { runs } = await bootPro(
+    $,
+    on,
+    argv => {
+      if (argv.includes('.agy2') && argv.includes('--model claude-sonnet-4-6')) return { lines: [{ event: 'error', error: { message: 'Your AI credits balance is too low to continue.' } }], code: 1 }
+      if (argv.includes('.agy2') && argv.includes('--model gemini-4-hydrogen-low')) return { lines: [{ event: 'error', error: { message: 'auth_error: sign in again to use Antigravity' } }], code: 1 }
+      return { lines: AGY_OK }
+    },
+    [
+      { provider: 'agy2', id: 'gemini-3.8-flash-high', name: 'Flash', window: 1_000_000, efforts: [] },
+      { provider: 'agy2', id: 'gemini-4-hydrogen-medium', name: 'Hydrogen M', window: 1_000_000, efforts: [] },
+      { provider: 'agy2', id: 'gemini-4-hydrogen-high', name: 'Hydrogen H', window: 1_000_000, efforts: [] },
+      { provider: 'agy2', id: 'gemini-4-hydrogen-low', name: 'Hydrogen L', window: 1_000_000, efforts: [] },
+      { provider: 'agy2', id: 'claude-sonnet-4-6', name: 'Sonnet', window: 200_000, efforts: ['low'] },
+      AGY_MODEL,
+    ],
+  )
+  // A model the account refuses falls back like agy's: Flash is skipped, Hydrogen high comes before medium, still under HOME=~/.agy2.
+  await $.tool.call({ tool: 'mcp__orchestra__delegate', provider: 'agy2', model: 'claude-sonnet-4-6', label: 'sonnet', task: 'Read' } as never)
+  await settle()
+  expect(runs).toHaveLength(2)
+  expect((runs[1] ?? []).slice(3, 7)).toEqual(AGY2_HOME)
+  expect((runs[1] ?? []).join(' ')).toContain('--model gemini-4-hydrogen-high')
+  const sonnet = await $.tool.call({ tool: 'mcp__orchestra__delegate', provider: 'agy2', model: 'claude-sonnet-4-6', task: 'x' } as never)
+  expect(String(sonnet.result)).toContain('credits balance is too low')
+  const high = await $.tool.call({ tool: 'mcp__orchestra__delegate', provider: 'agy2', model: 'gemini-4-hydrogen-high', label: 'high', task: 'x' } as never)
+  expect(String(high.result)).toContain('Started Gemini (AGY 2) agent "high"')
+  await settle()
+
+  // A sign-in refusal covers the whole account: agy2 shuts, the first account does not.
+  await $.tool.call({ tool: 'mcp__orchestra__delegate', provider: 'agy2', model: 'gemini-4-hydrogen-low', label: 'low', task: 'x' } as never)
+  await settle()
+  const shut = await $.tool.call({ tool: 'mcp__orchestra__delegate', provider: 'agy2', model: 'gemini-4-hydrogen-high', task: 'x' } as never)
+  expect(String(shut.result)).toContain('agy2 is refusing this account right now (auth_error: sign in again to use Antigravity)')
+  const first = await $.tool.call({ tool: 'mcp__orchestra__delegate', provider: 'agy', model: 'gemini-4-hydrogen-high', label: 'first', task: 'x' } as never)
+  expect(String(first.result)).toContain('Started Gemini (AGY) agent "first"')
+  await settle()
+  const ui = await $.ui.mount({ plugin: 'orchestra', surface: 'desktop', ...PANE } as never)
+  expect(await ui.find({ type: 'Text', text: /whole CLI: refused/ })).toBeDefined()
+  await ui.unmount()
+})
+
+test('the routing prompt, the delegate tool and the agent brief name agy2 as a second quota of agy, and never pick Flash there', async ($, on) => {
+  const { registered } = await bootPro($, on, () => ({ lines: [] }), [
+    { provider: 'agy2', id: 'gemini-3.8-flash-high', name: 'Flash', window: 1_000_000, efforts: [] },
+    ...AGY2_MODELS,
+    AGY_MODEL,
+  ])
+  const text = await routingOf($)
+  expect(text).toMatch(/- agy: reading and quick answers[^\n]*\n- agy2: a second Google account on the Antigravity CLI \(HOME=~\/\.agy2\): the same models as agy on that account's own quota\. Treat agy and agy2 as one pool: send the next task to whichever has more room, and spread volume across both\n- opencode: /)
+  expect(text).toMatch(/- agy2: gemini-4-hydrogen-high[^\n]*\. The person ruled out, never pick: gemini-3\.8-flash-high\. Same rules as agy \(never Gemini 3\.8 Flash\); a second quota\./)
+  expect(text).toMatch(/Tiers[\s\S]*agy2:gemini-4-hydrogen-high[\s\S]*Cost:/)
+  expect(text.slice(text.indexOf('Tiers (provider:model):'), text.indexOf('Cost:'))).not.toContain('flash')
+  expect(text).toContain("Cost: OpenCode is free; Copilot spends premium requests; Codex, agy, agy2, Kimi and pro spend their own plans; Claude subagents spend this chat's limits.")
+  expect(text).toContain('(agy2 the same, when listed) run on the Antigravity quota')
+  const delegate = registered.tools.find(t => t.name === 'delegate')
+  expect(delegate?.description).toContain('"agy2" (a second Google account on Antigravity')
+  expect(delegate?.inputSchema.properties.provider.enum).toContain('agy2')
+  expect(delegate?.inputSchema.properties.review.enum).toContain('agy2')
+  expect(registered.agents.map(a => String(a.prompt)).join('\n')).toContain('also on a second Google account: agy2')
+})
+
+test('the Quotas card tells that agy2 has no reading yet and where it will come from', async ($, on) => {
+  await bootPro($, on, () => ({ lines: [] }), AGY2_MODELS)
+  const ui = await $.ui.mount({ plugin: 'orchestra', surface: 'desktop', ...PANE } as never)
+  expect(await ui.find({ type: 'Text', text: /no reading yet: agy \/usage runs in a hidden terminal under ~\/\.agy2/ })).toBeDefined()
+  await ui.unmount()
 })

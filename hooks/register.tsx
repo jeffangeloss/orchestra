@@ -68,7 +68,7 @@ const PROTOCOL = `Team rules (other agents edit this project at the same time):
 - When refused, do not work around it (no Bash writes to that file). Call mcp__orchestra__board with action "post" and "to" set to the owner's name to ask for it or hand that change over, work on something else, and retry after it finishes.
 - Something outside your files that needs doing: post it with "to" naming the agent that owns those files, its group, or "orchestrator".
 - Read the board (action "read") before you start, and post one line when you finish a file others may depend on.
-- Need a second opinion or a big self-contained piece done by another model? mcp__orchestra__delegate runs it on Codex, Antigravity (Gemini), OpenCode (free models), Copilot, Kimi or a second Claude account (Pro plan); its report comes back to you on the board.
+- Need a second opinion or a big self-contained piece done by another model? mcp__orchestra__delegate runs it on Codex, Antigravity (Gemini, also on a second Google account: agy2), OpenCode (free models), Copilot, Kimi or a second Claude account (Pro plan); its report comes back to you on the board.
 - Finish with a short report: files changed and anything left undone.`
 
 // --- Lean mode: the efficiency rules every agent of the team follows, on by default -------------------
@@ -130,6 +130,13 @@ const ROLES = [
 
 type Tier = 'complex' | 'medium' | 'small'
 
+// An account provider runs another provider's CLI under its own sign-in: agy2 is agy with HOME=~/.agy2, so a second
+// Google account adds its own quota. Code that branches on the CLI goes through cliOf; code keyed by account does not.
+const CLI_OF: Partial<Record<OrchestraExternal, OrchestraExternal>> = { agy2: 'agy' }
+const cliOf = (p: OrchestraExternal): OrchestraExternal => CLI_OF[p] ?? p
+// The shell assignment that selects the account (HOME decides where agy keeps its sign-in).
+const ACCOUNT_ENV: Partial<Record<OrchestraExternal, string>> = { agy2: 'HOME="$HOME/.agy2"' }
+
 // What each kind of work is for, as the person split it.
 const DEEPSEEK_HINT = 'the free DeepSeek model (opencode/deepseek-…-free, the default when you name none)'
 
@@ -137,6 +144,7 @@ const ROLE_OF: Record<OrchestraProvider, string> = {
   claude: 'complex work: architecture, hard logic, cross-cutting changes, final integration. It spends this chat\'s 5-hour and weekly limits, so keep it for what needs it',
   codex: 'implementation: features, refactors, tests and fixes from a clear spec',
   agy: 'reading and quick answers: repo surveys, long logs and docs (1M context), lookups, small edits; and Claude Opus/Sonnet and GPT-OSS on the Antigravity quota, the first place to run a Claude model',
+  agy2: 'a second Google account on the Antigravity CLI (HOME=~/.agy2): the same models as agy on that account\'s own quota. Treat agy and agy2 as one pool: send the next task to whichever has more room, and spread volume across both',
   opencode: `plans and simple to medium integrations, drafts, boilerplate, first review passes; its models are free, so send volume here. Use ${DEEPSEEK_HINT} unless the task needs another`,
   copilot: 'light tasks that need good logic: a tricky function, a focused bug, a second opinion. Copilot always runs on auto: Copilot picks the model, so never name one or an effort. Every task spends premium requests, so send it short tasks, never volume',
   kimi: 'light tasks that need good logic; K3 for complex long-context work. Some Kimi plans do not include Kimi Code; the mod marks the CLI refused when the account says so',
@@ -160,7 +168,7 @@ const CLAUDE_TIERS: Record<Tier, string[]> = { complex: ['opus', 'fable (only th
 // The person's call: agy never runs Gemini 3.8 Flash (any effort) by recommendation or fallback; Gemini 4 Hydrogen
 // is better, faster and costs about the same. An explicit request for Flash still runs.
 const NEVER_PICK: Partial<Record<OrchestraExternal, RegExp>> = { agy: /^gemini-3\.8-flash/ }
-const neverPick = (m: OrchestraModel) => NEVER_PICK[m.provider]?.test(m.id) ?? false
+const neverPick = (m: OrchestraModel) => NEVER_PICK[cliOf(m.provider)]?.test(m.id) ?? false
 // What a refused model of that CLI falls back to first, in order.
 const FALLBACK_FIRST: Partial<Record<OrchestraExternal, string[]>> = {
   agy: ['gemini-4-hydrogen-high', 'gemini-4-hydrogen-xhigh', 'gemini-4-hydrogen-medium', 'gemini-4-hydrogen-low'],
@@ -200,8 +208,8 @@ ${usage.join('\n')}
 Tiers (provider:model):
 ${(['complex', 'medium', 'small'] as const).map(t => tierLine(all, t)).join('\n')}
 
-Cost: OpenCode is free; Copilot spends premium requests; Codex, agy, Kimi and pro spend their own plans; Claude subagents spend this chat's limits.
-Claude models, cheapest source first: agy:claude-opus-5-5-* and agy:claude-sonnet-5-5-* run on the Antigravity quota, so a self-contained task that needs Opus or Sonnet goes there first; then pro (a second Claude account, its own small limits); then a Claude Code subagent (orchestra:*), which spends this chat's limits: use it when agy and pro refuse (their quota ran out, and the mod then marks them), or when the work needs this chat's own tools, skills or context. Push volume to free and other plans, keep the plan, the hard decisions and the final integration here, and always have a different provider review.
+Cost: OpenCode is free; Copilot spends premium requests; Codex, agy, agy2, Kimi and pro spend their own plans; Claude subagents spend this chat's limits.
+Claude models, cheapest source first: agy:claude-opus-5-5-* and agy:claude-sonnet-5-5-* (agy2 the same, when listed) run on the Antigravity quota, so a self-contained task that needs Opus or Sonnet goes there first; then pro (a second Claude account, its own small limits); then a Claude Code subagent (orchestra:*), which spends this chat's limits: use it when agy, agy2 and pro refuse (their quota ran out, and the mod then marks them), or when the work needs this chat's own tools, skills or context. Push volume to free and other plans, keep the plan, the hard decisions and the final integration here, and always have a different provider review.
 
 Claude subagents (Agent tool). Every Agent call sets \`model\` (an alias above; each runs the newest of its line) and \`effort\` to fit the part, overriding the role's default:
 ${ROLES.map(r => `- orchestra:${r.name} (default ${r.model}, effort ${r.effort}): ${r.description}`).join('\n')}
@@ -211,6 +219,7 @@ ${ROLES.map(r => `- orchestra:${r.name} (default ${r.model}, effort ${r.effort})
 External CLI agents (mcp__orchestra__delegate): they run in the background, show in the orchestra pane, claim the files you give them, read the live board in .orchestra/BOARD.md, and leave a report in .orchestra/reports/ that comes back to you as a message. Set reportTo to whoever acts on the report and review to a different provider than the author. Models on this machine:
 - codex: ${modelList(all, 'codex', now)}. Only the newest generation of each line is listed: never ask for an older one. Effort medium or high by default, ultra only for the hardest work; fast: true doubles speed at higher usage.
 - agy: ${modelList(all, 'agy', now)}. Gemini 4 Argon for hard work, Gemini 4 Hydrogen (high by default) for the rest, never Gemini 3.8 Flash, Claude Opus/Sonnet here before a Claude Code subagent, GPT-OSS for cheap drafts; the id carries its effort.
+- agy2: ${modelList(all, 'agy2', now)}. Same rules as agy (never Gemini 3.8 Flash); a second quota.
 - opencode (pass the full id): ${modelList(all, 'opencode', now)}. Default and first pick: the DeepSeek free model. flint is slow.
 - copilot: always auto (Copilot picks the model from what the plan allows); do not pass model or effort.
 - kimi: ${modelList(all, 'kimi', now)}.
@@ -282,15 +291,16 @@ const PROVIDER_NAMES: Record<OrchestraProvider, string> = {
   claude: 'Claude',
   codex: 'Codex',
   agy: 'Gemini (AGY)',
+  agy2: 'Gemini (AGY 2)',
   opencode: 'OpenCode',
   copilot: 'Copilot',
   kimi: 'Kimi',
   pro: 'Claude Pro',
 }
-const PROVIDER_ORDER: OrchestraProvider[] = ['claude', 'pro', 'codex', 'agy', 'opencode', 'copilot', 'kimi']
+const PROVIDER_ORDER: OrchestraProvider[] = ['claude', 'pro', 'codex', 'agy', 'agy2', 'opencode', 'copilot', 'kimi']
 const EXTERNAL = PROVIDER_ORDER.filter((p): p is OrchestraExternal => p !== 'claude')
 // The CLIs that take an effort flag; the others run at their configured default.
-const TAKES_EFFORT: OrchestraExternal[] = ['codex', 'agy', 'copilot', 'pro']
+const TAKES_EFFORT: OrchestraExternal[] = ['codex', 'agy', 'agy2', 'copilot', 'pro']
 
 const until = (ms: number) => {
   const m = Math.max(0, Math.round(ms / 60_000))
@@ -493,24 +503,30 @@ const loadCodexModels = async ($: EngineInterface): Promise<OrchestraModel[]> =>
   }))
 }
 
-const parseAgyModels = (stdout: string): OrchestraModel[] =>
+const parseAgyModels = (stdout: string, provider: 'agy' | 'agy2' = 'agy'): OrchestraModel[] =>
   stdout
     .split('\n')
     .map(line => line.split('\t').map(part => part.trim()))
     // Its Claude and GPT-OSS models stay: they spend the Antigravity quota, not this chat's Claude Code limits.
     .flatMap(([id, name, ...rest]) => (id && name && rest.length === 0 && /^[\w.-]+$/.test(id) ? [{ id, name }] : []))
     .map(({ id, name }) => ({
-      provider: 'agy' as const,
+      provider,
       id,
       name,
       window: /gemini/i.test(id) ? 1_000_000 : 200_000,
       // Gemini ids carry their effort in the name; the rest take --effort.
-      efforts: /-(low|medium|high)$/.test(id) ? [] : ['low', 'medium', 'high', 'xhigh', 'max'],
+      efforts: /-(low|medium|high|xhigh|max)$/.test(id) ? [] : ['low', 'medium', 'high', 'xhigh', 'max'],
     }))
 
 const loadAgyModels = async ($: EngineInterface): Promise<OrchestraModel[]> => {
   const { exitCode, stdout } = await $.process.run(viaShell(['agy', 'models']), { timeoutMs: 30_000 })
   return exitCode === 0 ? parseAgyModels(stdout) : []
+}
+
+// The second Google account: the same CLI under HOME=~/.agy2 (signed in once with HOME=~/.agy2 agy). Signed out, agy models only says so.
+const loadAgy2Models = async ($: EngineInterface): Promise<OrchestraModel[]> => {
+  const { exitCode, stdout } = await $.process.run(['/bin/zsh', '-lc', `[ -d "$HOME/.agy2" ] && ${ACCOUNT_ENV.agy2} agy models`], { timeoutMs: 30_000 })
+  return exitCode === 0 && !/please sign in/i.test(stdout) ? parseAgyModels(stdout, 'agy2') : []
 }
 
 // `opencode models` prints provider/model ids; Copilot's ones go through the copilot provider, which knows the plan.
@@ -883,15 +899,16 @@ const readQuotas = async ($: EngineInterface) => {
     return r.text !== undefined ? parse(r.text, now) : undefined
   }
   const has = new Set((await read($, catalog)).map(m => m.provider))
-  const [codexScreen, codexLog, copilot, agy, kimi] = await Promise.all([
+  const [codexScreen, codexLog, copilot, agy, agy2, kimi] = await Promise.all([
     has.has('codex') ? screen(['codex', '-c', 'check_for_update_on_startup=false'], '/status', parseCodexStatus).catch(() => undefined) : undefined,
     run(CODEX_LIMITS, parseCodexLimits).catch(() => undefined),
     run('command -v gh >/dev/null && gh api /copilot_internal/user', parseCopilotQuota).catch(() => undefined),
     has.has('agy') ? screen(['agy'], '/usage', parseAgyUsage).catch(() => undefined) : undefined,
+    has.has('agy2') ? screen(['/bin/sh', '-c', `${ACCOUNT_ENV.agy2} exec agy`], '/usage', parseAgyUsage).catch(() => undefined) : undefined,
     has.has('kimi') ? screen(['kimi'], '/usage', parseKimiUsage).catch(() => undefined) : undefined,
   ])
   const codex = codexScreen ?? codexLog
-  const fresh = { codex, copilot, agy, kimi }
+  const fresh = { codex, copilot, agy, agy2, kimi }
   await update($, quotas, q => ({ ...q, ...Object.fromEntries(Object.entries(fresh).filter(([, v]) => v !== undefined)) }))
   $.ui.invalidate('ui.render')
   for (const [provider, q] of [['codex', codex], ['copilot', copilot]] as const) {
@@ -909,16 +926,17 @@ const readQuotas = async ($: EngineInterface) => {
       })
     }
   }
-  if (agy?.groups) {
-    const ids = (await read($, catalog)).filter(m => m.provider === 'agy').map(m => m.id)
+  for (const [account, reading] of [['agy', agy], ['agy2', agy2]] as const) {
+    if (!reading?.groups) continue
+    const ids = (await read($, catalog)).filter(m => m.provider === account).map(m => m.id)
     await changeBlocks($, blocks => {
       const next = { ...blocks }
-      for (const g of agy.groups ?? []) {
+      for (const g of reading.groups ?? []) {
         const mine = ids.filter(id => g.models.some(name => slug(id).startsWith(slug(name))))
         const full = g.windows.filter(w => w.percentUsed >= 100 && w.resetsAt !== undefined && Date.parse(w.resetsAt) > now)
         const last = full.map(w => Date.parse(w.resetsAt!)).sort((a, b) => b - a)[0]
         for (const id of mine) {
-          const key = `agy:${id}`
+          const key = `${account}:${id}`
           if (last !== undefined) {
             const w = full.find(x => Date.parse(x.resetsAt!) === last)!
             next[key] = { reason: `${g.name}: ${LIMIT_NAMES[w.kind] ?? w.kind} limit used up`, until: last, kind: 'limit', at: now }
@@ -974,8 +992,10 @@ const usageLines = (claude: OrchestraLimit[], q: Partial<Record<OrchestraExterna
     q.pro ? `- pro: ${windows(q.pro.windows)}` : '',
     q.codex ? `- codex: ${windows(q.codex.windows)}${q.codex.credits ? `, ${q.codex.credits}` : ''}` : '',
     q.copilot ? `- copilot: ${copilotLeft(q.copilot.credits)}${q.copilot.windows.some(w => current(w, now).percentUsed >= 80) ? `, ${windows(q.copilot.windows)}` : ''}` : `- copilot: ${Math.floor(premium / 10) * 10}+ premium requests spent this month (counted by the mod)`,
-    ...(q.agy?.groups ?? []).map(g => `- agy ${g.name} (${g.models.join(', ')}): ${windows(g.windows)}`),
-    q.agy?.credits ? `- agy: ${q.agy.credits}` : '',
+    ...(['agy', 'agy2'] as const).flatMap(a => [
+      ...(q[a]?.groups ?? []).map(g => `- ${a} ${g.name} (${g.models.join(', ')}): ${windows(g.windows)}`),
+      q[a]?.credits ? `- ${a}: ${q[a]!.credits}` : '',
+    ]),
     q.kimi?.note ? `- kimi plan usage: ${q.kimi.note}` : '',
   ].filter(Boolean)
 }
@@ -983,7 +1003,7 @@ const usageLines = (claude: OrchestraLimit[], q: Partial<Record<OrchestraExterna
 /** Another open model of the same CLI and tier for a refused one; none when the tier has no other (a clear failure beats a weaker model). */
 const fallbackFor = (all: OrchestraModel[], provider: OrchestraExternal, refused: string) => {
   const open = all.filter(m => m.provider === provider && m.blocked === undefined && m.id !== refused && !neverPick(m))
-  const first = FALLBACK_FIRST[provider]?.map(id => open.find(m => m.id === id)).find(m => m !== undefined)
+  const first = FALLBACK_FIRST[cliOf(provider)]?.map(id => open.find(m => m.id === id)).find(m => m !== undefined)
   if (first !== undefined) return first
   const tiers = (Object.keys(TIER_MATCH) as Tier[]).filter(t => TIER_MATCH[t].test(refused))
   return tiers.length > 0 ? open.find(m => tiers.some(t => TIER_MATCH[t].test(m.id))) : open[0]
@@ -995,6 +1015,7 @@ const loadCatalog = async ($: EngineInterface) => {
     await Promise.all([
       loadCodexModels($).catch(none),
       loadAgyModels($).catch(none),
+      loadAgy2Models($).catch(none),
       loadOpencodeModels($).catch(none),
       loadCopilotModels($).catch(none),
       loadKimiModels($).catch(none),
@@ -1070,7 +1091,7 @@ ${(await read($, notes)).slice(-30).map(line).join('\n') || '- none'}
 // shortcut: a stop is noticed on the child's next output; a silent child runs until it writes or exits.
 const stopRequested = new Set<string>()
 
-const effortInName = (model: string) => /-(low|medium|high)$/.exec(model)?.[1]
+const effortInName = (model: string) => /-(low|medium|high|xhigh|max)$/.exec(model)?.[1]
 
 const argvFor = (input: DelegateInput, prompt: string, reportPath: string) => {
   const write = input.write !== false
@@ -1121,12 +1142,15 @@ const argvFor = (input: DelegateInput, prompt: string, reportPath: string) => {
   // Print mode silently refuses any tool that asks for confirmation and ends the turn with no answer;
   // the sandbox keeps commands to the project (and temp), so approving them is bounded.
   // shortcut: agy read-only rests on the prompt (plan mode only drafts a plan), until agy has a read-only sandbox.
-  return [
+  const agy = [
     'agy', '-p', prompt, '--output-format', 'stream-json',
     '--mode', 'accept-edits', '--sandbox', '--dangerously-skip-permissions',
     ...(input.model ? ['--model', input.model] : []),
     ...(input.effort && !effortInName(input.model ?? '') ? ['--effort', input.effort] : []),
   ]
+  // The prompt stays an argv element ($0 and "$@"), never part of the script. The agent runs with HOME=~/.agy2,
+  // so a ~ in its own commands points there; PATH is inherited from the login shell around this.
+  return input.provider === 'agy2' ? ['/bin/sh', '-c', `${ACCOUNT_ENV.agy2} exec "$0" "$@"`, ...agy] : agy
 }
 
 /** What one line of a CLI's JSON stream tells the pane. */
@@ -1158,7 +1182,8 @@ const toolFact = (tool: string, params: Record<string, unknown>): StreamFact => 
   return { doing: `${tool} ${paths.map(fileName).join(', ')}`.trim(), ...(paths.length > 0 ? { [kind]: paths } : {}) }
 }
 
-const readStreamLine = (provider: OrchestraExternal, line: string): StreamFact => {
+const readStreamLine = (account: OrchestraExternal, line: string): StreamFact => {
+  const provider = cliOf(account)
   let ev: Record<string, any>
   try {
     ev = JSON.parse(line)
@@ -1289,7 +1314,7 @@ Shared board file: ${BOARD_FILE} (who holds which file, notes, other agents' rep
 
 Your report is read by ${input.reportTo ?? from}${input.review ? ` and checked by a ${PROVIDER_NAMES[input.review]} reviewer` : ''}. ${
     // Only agy writes its own report; the others' final message is saved for them (read-only ones cannot write it).
-    input.provider !== 'agy'
+    cliOf(input.provider ?? 'codex') !== 'agy'
       ? `Your final message is saved as your report in ${reportPath}, so make that final message the complete report; do not write that file yourself.`
       : `Write your complete report to ${reportPath} before you finish (that file is yours to write${input.write === false ? ', the only one' : ''}), and end your reply with the same report.`
   }
@@ -1535,7 +1560,7 @@ const startExternal = async ($: EngineInterface, input: DelegateInput) => {
   const model = input.model ?? 'default'
   const takesEffort = TAKES_EFFORT.includes(provider) && !(provider === 'copilot' && (model === 'auto' || model === 'default'))
   const effort = effortInName(model) ?? (takesEffort ? (input.effort ?? 'default') : '-')
-  const window = picked?.window ?? (provider === 'agy' ? 1_000_000 : provider === 'codex' ? 272_000 : 200_000)
+  const window = picked?.window ?? (cliOf(provider) === 'agy' ? 1_000_000 : provider === 'codex' ? 272_000 : 200_000)
 
   await update($, agents, all => ({
     ...all,
@@ -1589,7 +1614,7 @@ export const register: Register = on => {
     await $.tool.register({
       name: 'delegate',
       description:
-        'Run a task on an external CLI agent in the background: provider "codex" (OpenAI Codex CLI), "agy" (Google Antigravity CLI: Gemini, 1M context), "opencode" (OpenCode CLI: free models), "copilot" (GitHub Copilot CLI), "kimi" (Kimi Code CLI) or "pro" (a second Claude account on the Claude Code CLI: Opus, Sonnet, Haiku). It shows in the orchestra pane with its model, effort and live activity, the files you give it are claimed for it, it sees the board, and its final report is posted to the board (and sent back to the orchestrator as a message). action "start" (default) needs provider, task and label; "stop" needs id; "list" shows the external agents; "probe" (optional provider) sends every model one tiny prompt and records which ones the account accepts.',
+        'Run a task on an external CLI agent in the background: provider "codex" (OpenAI Codex CLI), "agy" (Google Antigravity CLI: Gemini, 1M context), "agy2" (a second Google account on Antigravity: the same models on its own quota), "opencode" (OpenCode CLI: free models), "copilot" (GitHub Copilot CLI), "kimi" (Kimi Code CLI) or "pro" (a second Claude account on the Claude Code CLI: Opus, Sonnet, Haiku). It shows in the orchestra pane with its model, effort and live activity, the files you give it are claimed for it, it sees the board, and its final report is posted to the board (and sent back to the orchestrator as a message). action "start" (default) needs provider, task and label; "stop" needs id; "list" shows the external agents; "probe" (optional provider) sends every model one tiny prompt and records which ones the account accepts.',
       inputSchema: {
         type: 'object',
         properties: {
@@ -1878,7 +1903,7 @@ export const register: Register = on => {
       return a ? `${label} (${PROVIDER_NAMES[a.provider]})` : label
     }
     const pct = (used: number, total: number) => `${Math.round((used / Math.max(1, total)) * 100)}%`
-    const PROVIDER_COLOR: Record<OrchestraProvider, string> = { claude: 'magenta', codex: 'blue', agy: 'yellow', opencode: 'green', copilot: 'white', kimi: 'red', pro: 'cyan' }
+    const PROVIDER_COLOR: Record<OrchestraProvider, string> = { claude: 'magenta', codex: 'blue', agy: 'yellow', agy2: 'yellowBright', opencode: 'green', copilot: 'white', kimi: 'red', pro: 'cyan' }
     const ROLE_ICON: Record<OrchestraTouch['role'], string> = { edits: '✎', audits: '◉', reads: '◎', plans: '◇' }
 
     const card = (title: string, hint: string | undefined, ...body: RenderChildren[]) => (
@@ -1925,6 +1950,7 @@ export const register: Register = on => {
     const NO_USAGE: Record<OrchestraExternal, string> = {
       codex: 'no reading yet: codex /status runs in a hidden terminal',
       agy: 'no reading yet: agy /usage runs in a hidden terminal',
+      agy2: 'no reading yet: agy /usage runs in a hidden terminal under ~/.agy2',
       opencode: 'free models: no quota, shows its last refusal',
       copilot: `${premium} premium request${premium === 1 ? '' : 's'} this month · counted by the mod (gh api gave no reading)`,
       kimi: 'no reading yet: kimi /usage runs in a hidden terminal',
