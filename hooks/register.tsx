@@ -134,8 +134,9 @@ type Tier = 'complex' | 'medium' | 'small'
 // Google account adds its own quota. Code that branches on the CLI goes through cliOf; code keyed by account does not.
 const CLI_OF: Partial<Record<OrchestraExternal, OrchestraExternal>> = { agy2: 'agy' }
 const cliOf = (p: OrchestraExternal): OrchestraExternal => CLI_OF[p] ?? p
-// The shell assignment that selects the account (HOME decides where agy keeps its sign-in).
-const ACCOUNT_ENV: Partial<Record<OrchestraExternal, string>> = { agy2: 'HOME="$HOME/.agy2"' }
+// The shell assignment that selects the account (HOME decides where agy keeps its sign-in). Under that HOME macOS finds no
+// keychain, and each token refresh would open a "Keychain Not Found" dialog: the token stays in agy's own file instead.
+const ACCOUNT_ENV: Partial<Record<OrchestraExternal, string>> = { agy2: 'HOME="$HOME/.agy2" AGY_CLI_FORCE_FILE_TOKEN_STORAGE=1' }
 
 // What each kind of work is for, as the person split it.
 const DEEPSEEK_HINT = 'the free DeepSeek model (opencode/deepseek-…-free, the default when you name none)'
@@ -623,6 +624,15 @@ const applyBlocks = (models: OrchestraModel[], blocks: Blocks, now: number): Orc
     return b ? { ...m, blocked: b.reason, blockedUntil: b.until } : m
   })
 
+/** Every model of the account is held by a usage window that has not reset: its usage screen would only say so again. */
+const allLimited = (models: OrchestraModel[], blocks: Blocks, provider: OrchestraExternal, now: number) => {
+  const mine = models.filter(m => m.provider === provider)
+  return mine.length > 0 && mine.every(m => {
+    const b = [blocks[`${m.provider}:${m.id}`], blocks[m.provider]].find(x => x !== undefined && now < x.until)
+    return b !== undefined && (b.kind ?? kindOf(b.reason)) === 'limit'
+  })
+}
+
 const readBlocks = async ($: EngineInterface) => ((await $.store.get('blocked')) as Blocks | undefined) ?? {}
 
 // Every change to the block list waits its turn: parallel probes and failing runs would otherwise overwrite each other's read-modify-write.
@@ -771,21 +781,67 @@ def plain(b):
     t = b.decode('utf-8', 'replace')
     t = re.sub(r'\x1b\[[0-9;?<>=]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)|\x1b[()][A-Z0-9]|\x1b[=>78]', ' ', t)
     return re.sub(r'\s+', ' ', re.sub(r'[\x00-\x1f\x7f]', ' ', t))
-def stop(code):
-    sys.stdout.flush()
+def tree(root):
+    kids = {}
+    for row in os.popen('ps -A -o pid= -o ppid=').read().splitlines():
+        p = row.split()
+        if len(p) == 2:
+            kids.setdefault(int(p[1]), []).append(int(p[0]))
+    found, todo = set(), [root]
+    while todo:
+        p = todo.pop()
+        if p not in found:
+            found.add(p)
+            todo.extend(kids.get(p, []))
+    return found
+reaped = False
+def alive(p):
+    global reaped
+    if p == pid:
+        if not reaped:
+            try:
+                reaped = os.waitpid(pid, os.WNOHANG)[0] != 0
+            except ChildProcessError:
+                reaped = True
+        return not reaped
     try:
-        os.killpg(pid, signal.SIGKILL)
+        os.kill(p, 0)
+        return True
     except OSError:
-        os.kill(pid, signal.SIGKILL)
+        return False
+def stop(code):
+    # The CLI and everything it started, its own group or not: agy runs a server in a session of its own, which a kill of
+    # the group alone left behind for good. SIGTERM first lets a CLI close what it started; SIGKILL ends what is left.
+    # Until it is reaped the CLI keeps its pid, so walking its tree again never reaches a stranger's process.
+    sys.stdout.flush()
+    pids = set()
+    for sig, wait in ((signal.SIGTERM, 3), (signal.SIGKILL, 0)):
+        if alive(pid):
+            pids |= tree(pid)
+        for p in pids:
+            if not alive(p):
+                continue
+            try:
+                os.kill(p, sig)
+            except OSError:
+                pass
+        end = time.time() + wait
+        while time.time() < end and any(alive(p) for p in pids):
+            time.sleep(0.1)
     os._exit(code)
+def check():
+    # agy's sign-in menu ("Select login method: Log in with Google ...") takes Enter as "open the browser to sign in".
+    m = re.search(r'update available|update now|updating|do you trust|trust this folder|confirm folder trust|sign in (?:to|with)|not logged in|log ?in required|press enter to continue|login method|sign-in method|log ?in with|sign in required|waiting for you to sign in|authorization code', plain(buf), re.I)
+    if m:
+        print('BLOCKED-PROMPT: ' + m.group(0))
+        stop(3)
 pump(ready, 2.5)
-m = re.search(r'update available|update now|updating|do you trust|trust this folder|confirm folder trust|sign in (?:to|with)|not logged in|log ?in required|press enter to continue', plain(buf), re.I)
-if m:
-    print('BLOCKED-PROMPT: ' + m.group(0))
-    stop(3)
+check()
 mark = len(buf)
 os.write(fd, text.encode())
 pump(1.5)
+# The screen can change while the command is typed: look again before Enter.
+check()
 os.write(fd, b'\r')
 pump(after, 3)
 print(plain(buf[mark:]))
@@ -898,7 +954,11 @@ const readQuotas = async ($: EngineInterface) => {
     const r = await ptyUsage($, cli, command)
     return r.text !== undefined ? parse(r.text, now) : undefined
   }
-  const has = new Set((await read($, catalog)).map(m => m.provider))
+  const models = await read($, catalog)
+  const has = new Set(models.map(m => m.provider))
+  // An Antigravity account whose models all wait for a reset is not read until then: each read starts the CLI again.
+  const blocks = await readBlocks($)
+  for (const p of ['agy', 'agy2'] as const) if (allLimited(models, blocks, p, now)) has.delete(p)
   const [codexScreen, codexLog, copilot, agy, agy2, kimi] = await Promise.all([
     has.has('codex') ? screen(['codex', '-c', 'check_for_update_on_startup=false'], '/status', parseCodexStatus).catch(() => undefined) : undefined,
     run(CODEX_LIMITS, parseCodexLimits).catch(() => undefined),

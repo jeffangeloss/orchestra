@@ -1207,9 +1207,9 @@ test('a read-only pro run that still tries a Write claims no file, and a window 
 })
 
 // --- agy2: the Antigravity CLI on a second Google account (HOME=~/.agy2) ------------------------------------
-const AGY2_CHECK = '[ -d "$HOME/.agy2" ] && HOME="$HOME/.agy2" agy models'
+const AGY2_CHECK = '[ -d "$HOME/.agy2" ] && HOME="$HOME/.agy2" AGY_CLI_FORCE_FILE_TOKEN_STORAGE=1 agy models'
 const AGY_SIGN_IN = 'Error: Please sign in to view available models. Launch the CLI without arguments to sign in.\n'
-const AGY2_HOME = ['/bin/sh', '-c', 'HOME="$HOME/.agy2" exec "$0" "$@"', 'agy']
+const AGY2_HOME = ['/bin/sh', '-c', 'HOME="$HOME/.agy2" AGY_CLI_FORCE_FILE_TOKEN_STORAGE=1 exec "$0" "$@"', 'agy']
 const AGY_OK = [{ event: 'init', init: { model: 'gemini-4-hydrogen-high' } }, { event: 'result', result: { status: 'SUCCESS', response: 'Wrote docs/survey.md' } }]
 const AGY2_MODELS = [
   { provider: 'agy2', id: 'gemini-4-hydrogen-high', name: 'Hydrogen H', window: 1_000_000, efforts: [] },
@@ -1417,7 +1417,7 @@ test('agy2 /usage fills its own Quotas card, and a used-up group blocks only the
   // The usage screen runs in a pseudo-terminal from the home folder, agy under the account's HOME.
   const second = runs.find(r => r.argv.includes('.agy2') && r.argv.includes('python3 -I -'))
   expect(second?.argv).toContain('cd ~')
-  expect(second?.argv).toContain('/bin/sh -c HOME="$HOME/.agy2" exec agy')
+  expect(second?.argv).toContain('/bin/sh -c HOME="$HOME/.agy2" AGY_CLI_FORCE_FILE_TOKEN_STORAGE=1 exec agy')
   expect(second?.argv).toContain('/usage')
   expect(second?.stdin).toContain('pty.fork()')
 
@@ -1442,6 +1442,42 @@ test('agy2 /usage fills its own Quotas card, and a used-up group blocks only the
   // The agy2 group blocks the agy2 ids it finds in agy2's own catalog: not the Argon id only the first account has, and not an agy key.
   const blocks = Object.keys((kv.get('blocked') as Record<string, unknown>) ?? {}).sort()
   expect(blocks).toEqual(['agy2:gemini-4-argon-low'])
+  await settle()
+})
+
+test('an Antigravity account whose models all wait for a usage reset is not read again, while the other account is', async ($, on) => {
+  memoryFs(on)
+  const start = new Date(2099, 10, 18, 2, 0).getTime()
+  mock.clock(on, { now: start })
+  const ids = ['gemini-4-argon-low', 'gemini-4-hydrogen-high', 'claude-opus-5-5-high']
+  const limit = { reason: 'Gemini 4 Argon: Week limit used up', until: start + 72 * 3_600_000, kind: 'limit', at: start - 3_600_000 }
+  const kv = new Map<string, unknown>([
+    ['catalog', ['agy', 'agy2'].flatMap(provider => ids.map(id => ({ provider, id, name: id, window: 1_000_000, efforts: [] })))],
+    // Every agy2 model waits for its reset; a lapsed limit on agy does not count.
+    ['blocked', { ...Object.fromEntries(ids.map(id => [`agy2:${id}`, limit])), 'agy:gemini-4-argon-low': { ...limit, until: start - 1 } }],
+  ])
+  on('store.get', (_$, e) => ({ value: kv.get(e.key) }) as never)
+  on('store.set', (_$, e) => (kv.set(e.key, e.value), { value: undefined }) as never)
+  const runs: string[] = []
+  on('process.run', (_$, e) => {
+    const argv = e.argv.join(' ')
+    runs.push(argv)
+    const stdout = argv.includes('python3 -I -') && argv.endsWith('agy') ? AGY_ROOM : ''
+    return { value: { exitCode: stdout ? 0 : 1, stdout, stderr: '', isStdoutTruncated: false, isStderrTruncated: false } } as never
+  })
+  for (const name of ['agent.register', 'tool.register', 'command.register'] as const) on(name, () => ({ value: undefined }) as never)
+  on('ui.open', () => ({ value: { isPlaced: true } }) as never)
+  on('session.usage', () => ({ value: { rateLimits: [], context: { window: 200_000 } } }) as never)
+  on('session.start', () => ({ cwd: '/p' }) as never)
+  on('session.cwd', () => ({ value: '/p' }) as never)
+  on('prompt.submit', (_$, e) => ({ text: e.text }) as never)
+  on('prompt.compose', () => ({ sections: [] }) as never)
+  await $.session.start({ source: 'startup', cwd: '/p' } as never)
+  await new Promise(resolve => setTimeout(resolve, 30))
+
+  const screens = runs.filter(argv => argv.includes('python3 -I -'))
+  expect(screens.some(argv => argv.includes('.agy2'))).toBe(false)
+  expect(screens.some(argv => argv.endsWith('agy'))).toBe(true)
   await settle()
 })
 
