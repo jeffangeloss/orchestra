@@ -829,14 +829,19 @@ def stop(code):
         while time.time() < end and any(alive(p) for p in pids):
             time.sleep(0.1)
     os._exit(code)
+def check():
+    # agy's sign-in menu ("Select login method: Log in with Google ...") takes Enter as "open the browser to sign in".
+    m = re.search(r'update available|update now|updating|do you trust|trust this folder|confirm folder trust|sign in (?:to|with)|not logged in|log ?in required|press enter to continue|login method|sign-in method|log ?in with|sign in required|waiting for you to sign in|authorization code', plain(buf), re.I)
+    if m:
+        print('BLOCKED-PROMPT: ' + m.group(0))
+        stop(3)
 pump(ready, 2.5)
-m = re.search(r'update available|update now|updating|do you trust|trust this folder|confirm folder trust|sign in (?:to|with)|not logged in|log ?in required|press enter to continue', plain(buf), re.I)
-if m:
-    print('BLOCKED-PROMPT: ' + m.group(0))
-    stop(3)
+check()
 mark = len(buf)
 os.write(fd, text.encode())
 pump(1.5)
+# The screen can change while the command is typed: look again before Enter.
+check()
 os.write(fd, b'\r')
 pump(after, 3)
 print(plain(buf[mark:]))
