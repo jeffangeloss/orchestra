@@ -6,7 +6,7 @@ const PANE = {
   props: { title: 'Orchestra', isFocused: false, bodyColumns: 60, placement: 'dock', scroll: { offset: 0, bodyRows: 30 } },
 } as const
 
-const FOLDS: Record<string, string> = { claude: 'Claude', pro: 'Claude Pro', codex: 'Codex', agy: 'Gemini (AGY)', agy2: 'Gemini (AGY 2)', opencode: 'OpenCode', copilot: 'Copilot', kimi: 'Kimi', activity: 'Activity' }
+const FOLDS: Record<string, string> = { claude: 'Claude', pro: 'Claude Pro', api: 'Claude API', codex: 'Codex', agy: 'Gemini (AGY)', agy2: 'Gemini (AGY 2)', opencode: 'OpenCode', copilot: 'Copilot', kimi: 'Kimi', activity: 'Activity' }
 const esc = (text: string) => text.replace(/[()]/g, '\\$&')
 
 /** Opens every folded provider (and Activity) the pane shows; an open one stays open. */
@@ -97,6 +97,7 @@ const CODEX_STREAM = [
   .join('\n')
 
 test('an external Codex agent runs in the background, shows in the pane, claims what it edits and reports on the board', async ($, on) => {
+  memoryFs(on)
   mock.clock(on, { now: 0 })
   mock.store(on)
   on('process.run', (_$, e) => ({ value: {
@@ -141,6 +142,7 @@ test('an external Codex agent runs in the background, shows in the pane, claims 
     files: ['/p/src/api.ts'],
   })
   expect(String(started.result)).toContain('Started Codex agent "codex-api"')
+  await settle(20)
   expect(argv.join(' ')).toContain('model_reasoning_effort="high"')
   expect(argv.join(' ')).toContain('service_tier="priority"')
 
@@ -171,6 +173,7 @@ test('an external Codex agent runs in the background, shows in the pane, claims 
 })
 
 test('an Antigravity (Gemini) agent streams its tool steps into the pane and its answer onto the board', async ($, on) => {
+  memoryFs(on)
   mock.clock(on, { now: 0 })
   mock.store(on, {
     catalog: [{ provider: 'agy', id: 'gemini-3.8-flash-high', name: 'Gemini 3.8 Flash (High)', window: 1_000_000, efforts: [] }],
@@ -196,10 +199,10 @@ test('an Antigravity (Gemini) agent streams its tool steps into the pane and its
 
   const started = await $.tool.call({ tool: 'mcp__orchestra__delegate', provider: 'agy', model: 'gemini-3.8-flash-high', label: 'gemini-survey', task: 'Survey the repo into docs/survey.md' })
   expect(String(started.result)).toContain('effort high')
+  await settle(20)
   expect(argv.join(' ')).toContain('--model gemini-3.8-flash-high')
   expect(argv.join(' ')).not.toContain('--effort')
   expect(argv.join(' ')).toContain('--sandbox --dangerously-skip-permissions')
-  await new Promise(resolve => setTimeout(resolve, 20))
 
   const ui = await $.ui.mount({ plugin: 'orchestra', surface: 'desktop', ...PANE })
 
@@ -218,6 +221,7 @@ test('an Antigravity (Gemini) agent streams its tool steps into the pane and its
 })
 
 test('agents sit in groups with their goal, split by Claude, Codex and Gemini, on the terminal and the desktop', async ($, on) => {
+  memoryFs(on)
   mock.clock(on, { now: 0 })
   mock.store(on, {
     catalog: [{ provider: 'codex', id: 'gpt-6-luna', name: 'Fast', window: 272_000, efforts: ['medium'] }],
@@ -302,6 +306,7 @@ const bootWith = async ($: Parameters<Parameters<typeof test>[1]>[0], on: Parame
 test('an external agent leaves a Markdown report for its reader, the board file stays current, and another model reviews it', async ($, on) => {
   const files = memoryFs(on)
   await bootWith($, on, [{ provider: 'codex', id: 'gpt-6.1-sol', name: 'Workhorse', window: 500_000, efforts: ['high'] }])
+  let reportAtSpawn: string | undefined
   const reviews: string[] = []
   on('agent.spawn', (_$, e) => {
     const raw = e as never as Record<string, unknown>
@@ -315,6 +320,7 @@ test('an external agent leaves a Markdown report for its reader, the board file 
   })
   on('process.spawn', async function* (_$, e) {
     const out = e.argv[e.argv.indexOf('-o') + 1] ?? ''
+    reportAtSpawn = files.get(out)
     files.set(out, '## Summary\nAdded fetchMenu.\n## Messages\nTO UI: menu API ready')
     yield { stream: 'stdout' as const, text: `${JSON.stringify({ type: 'item.completed', item: { type: 'agent_message', text: 'short' } })}\n` }
     return { value: { code: 0, signal: null } } as never
@@ -326,6 +332,7 @@ test('an external agent leaves a Markdown report for its reader, the board file 
   await new Promise(resolve => setTimeout(resolve, 60))
 
   const report = [...files.entries()].find(([path]) => path.startsWith('.orchestra/reports/'))
+  expect(reportAtSpawn).toBe('')
   expect(report?.[0]).toBe('.orchestra/reports/20990304-0506-codex-1.md')
   expect(report?.[1]).toContain('# api — finished')
   expect(report?.[1]).toContain('report for: UI · reviewed by: Claude')
@@ -919,20 +926,29 @@ const FABLE_CREDITS = [
 const PRO_NOW = Date.parse('2026-12-07T18:00:00Z')
 const PRO_MODELS = ['opus', 'sonnet', 'haiku'].map(id => ({ provider: 'pro', id, name: `Claude ${id} (Pro account)`, window: 1_000_000, efforts: ['low', 'medium', 'high', 'xhigh', 'max'] }))
 const PRO_CHECK = 'command -v claude >/dev/null && [ -d "$HOME/.claude-pro" ]'
+const API_SDK_PATH = '.orchestra-api/node_modules/@anthropic-ai/claude-agent-sdk/sdk.mjs'
+const API_CHECK = `command -v node >/dev/null && [ -f "$HOME/${API_SDK_PATH}" ] && security find-generic-password -s orchestra-anthropic-api >/dev/null 2>&1`
+const API_SCRIPT = 'unset ANTHROPIC_API_KEY ANTHROPIC_AUTH_TOKEN CLAUDE_CODE_OAUTH_TOKEN CLAUDE_CODE_ENTRYPOINT CLAUDECODE; k=$(security find-generic-password -s orchestra-anthropic-api -w 2>/dev/null) || { echo "no Anthropic API key in the keychain (service orchestra-anthropic-api)" >&2; exit 3; }; ANTHROPIC_API_KEY="$k" CLAUDE_CONFIG_DIR="$HOME/.claude-api" exec node "$@" </dev/null'
 type Env = Parameters<Parameters<typeof test>[1]>[0]
 type On = Parameters<Parameters<typeof test>[1]>[1]
 
-/** Boots the mod with the pro catalog; `script` answers each spawned claude -p (lines now, `after` once `gate` opens). */
+/** Boots the mod with a mocked catalog and scripted Claude processes. */
 const bootPro = async (
   $: Env,
   on: On,
-  script: (argv: string) => { lines: object[]; code?: number; gate?: Promise<void>; after?: object[] },
+  script: (command: string, argv: readonly string[]) => { lines: object[]; code?: number; gate?: Promise<void>; after?: object[] },
   catalog: unknown[] = PRO_MODELS,
+  apiAvailable = () => false,
+  now = PRO_NOW,
 ) => {
   const files = memoryFs(on)
-  const clock = mock.clock(on, { now: PRO_NOW })
-  mock.store(on, { catalog })
-  on('process.run', () => ({ value: { exitCode: 1, stdout: '', stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }) as never)
+  const clock = mock.clock(on, { now })
+  const kv = new Map<string, unknown>([['catalog', catalog]])
+  on('store.get', (_$, e) => ({ value: kv.get(e.key) }) as never)
+  on('store.set', (_$, e) => (kv.set(e.key, e.value), { value: undefined }) as never)
+  on('process.run', (_$, e) => ({
+    value: { exitCode: e.argv[2] === API_CHECK && apiAvailable() ? 0 : 1, stdout: '', stderr: '', isStdoutTruncated: false, isStderrTruncated: false },
+  }) as never)
   const registered: { tools: any[]; agents: any[] } = { tools: [], agents: [] }
   on('tool.register', (_$, e) => (registered.tools.push(e), { value: undefined }) as never)
   on('agent.register', (_$, e) => (registered.agents.push(e), { value: undefined }) as never)
@@ -946,7 +962,7 @@ const bootPro = async (
   const runs: string[][] = []
   on('process.spawn', async function* (_$, e) {
     runs.push([...e.argv])
-    const step = script(e.argv.join(' '))
+    const step = script(e.argv.join(' '), e.argv)
     const text = (lines: object[]) => `${lines.map(l => JSON.stringify(l)).join('\n')}\n`
     yield { stream: 'stdout' as const, text: text(step.lines) }
     if (step.gate) await step.gate
@@ -955,7 +971,7 @@ const bootPro = async (
   })
   await $.session.start({ source: 'startup', cwd: '/p' } as never)
   await new Promise(resolve => setTimeout(resolve, 20))
-  return { clock, files, runs, registered }
+  return { clock, files, runs, registered, kv }
 }
 
 const routingOf = async ($: Env) =>
@@ -1120,8 +1136,8 @@ const bootThree = async ($: Env, on: On) => {
 test('the routing prompt, the delegate tool and the agent brief name the pro account, and the pane lists it right after Claude', async ($, on) => {
   const { registered, release } = await bootThree($, on)
   const text = await routingOf($)
-  expect(text).toContain("Cost: OpenCode is free; Copilot spends premium requests; Codex, agy, agy2, Kimi and pro spend their own plans; Claude subagents spend this chat's limits.")
-  expect(text).toContain('then pro (a second Claude account, its own small limits); then a Claude Code subagent (orchestra:*)')
+  expect(text).toContain("Cost: OpenCode is free; Copilot spends premium requests; Codex, agy, agy2, Kimi and pro spend their own plans; api spends Claude Console credits per token; Claude subagents spend this chat's limits.")
+  expect(text).toMatch(/Claude models, cheapest source first: api \([^)]*\); then agy:[^;]*; then pro \(a second Claude account, its own small limits\); then a Claude Code subagent \(orchestra:\*\)/)
   expect(text).toMatch(/- claude: [^\n]*\n- pro: /)
   const delegate = registered.tools.find(t => t.name === 'delegate')
   expect(delegate?.description).toContain('"pro" (a second Claude account on the Claude Code CLI')
@@ -1205,6 +1221,132 @@ test('a read-only pro run that still tries a Write claims no file, and a window 
   expect(await ui2.find({ type: 'Text', text: /^5h .*85% used/ })).toBeDefined()
   await ui2.unmount()
 })
+
+test('api routing lists the Claude models in their tiers only while the Keychain entry is available', async ($, on) => {
+  let hasKey = false
+  const { registered, runs } = await bootPro($, on, () => ({ lines: [] }), PRO_MODELS, () => hasKey)
+  const unavailable = '- api: not installed or not signed in on this machine; do not use it.'
+  expect(await routingOf($)).toContain(unavailable)
+
+  hasKey = true
+  const text = await routingOf($)
+  expect(text).toContain('claude-fable-5-2 (1000k; effort low|medium|high|xhigh|max, "Claude Fable (API)")')
+  expect(text).toMatch(/- Complex [^\n]*api:claude-fable-5-2 \(only the highest stakes\)[^\n]*api:claude-opus-5-5/)
+  expect(text).toMatch(/- Medium [^\n]*api:claude-sonnet-5-5/)
+  expect(text).toMatch(/- Small [^\n]*api:claude-haiku-5-5/)
+  expect(text).toMatch(/- pro: [^\n]*\n- api: your Anthropic API key/)
+  const delegate = registered.tools.find(t => t.name === 'delegate')
+  expect(delegate?.inputSchema.properties.provider.enum.slice(0, 2)).toEqual(['pro', 'api'])
+  expect(delegate?.description).toContain('"api" (the Claude Agent SDK with an Anthropic API key')
+
+  const order = text.slice(text.indexOf('Claude models, cheapest source first:'))
+  expect(order.indexOf('api (')).toBeGreaterThanOrEqual(0)
+  expect(order.indexOf('api (')).toBeLessThan(order.indexOf('then pro'))
+  expect(order.indexOf('then pro')).toBeLessThan(order.indexOf('then a Claude Code subagent'))
+  expect(text).toMatch(/- (Complex|Medium|Small)[^\n]*api:claude-[^\n]*claude:/)
+  expect(text).toMatch(/- Medium [^\n]*api:claude-sonnet-5-5[^\n]*claude:/)
+
+  hasKey = false
+  const routing = await routingOf($)
+  expect(routing).toContain(unavailable)
+  const tierLines = routing.split('\n').filter(l => /^- (Complex|Medium|Small)/.test(l))
+  expect(tierLines).toHaveLength(3)
+  for (const l of tierLines) expect(l).not.toContain('api:')
+  const start = await $.tool.call({ tool: 'mcp__orchestra__delegate', provider: 'api', task: 'x' } as never)
+  expect(String(start.result)).toContain('api is not installed')
+  expect(runs).toEqual([])
+})
+
+test('api hides models when sdk.mjs is missing even with a Keychain entry', async ($, on) => {
+  let sdkInstalled = true
+  const { runs } = await bootPro($, on, () => ({ lines: [] }), PRO_MODELS, () => sdkInstalled)
+  expect(await routingOf($)).toContain('Claude Fable (API)')
+
+  sdkInstalled = false
+  expect(await routingOf($)).not.toContain('Claude Fable (API)')
+  const start = await $.tool.call({ tool: 'mcp__orchestra__delegate', provider: 'api', task: 'x' } as never)
+  expect(String(start.result)).toContain('api is not installed')
+  expect(runs).toEqual([])
+})
+
+test('api launches Node with a runtime Keychain lookup and a separate prompt argument', async ($, on) => {
+  const { runs } = await bootPro($, on, () => ({ lines: [PRO_RESULT] }), PRO_MODELS, () => true)
+  const task = 'Read dato.txt and explain "$HOME"'
+  const start = await $.tool.call({ tool: 'mcp__orchestra__delegate', provider: 'api', write: false, effort: 'xhigh', task } as never)
+  expect(String(start.result)).toContain('Started Claude API agent "api-1" (id api-1, model claude-sonnet-5-5, effort xhigh)')
+  await settle()
+  expect(runs[0]).toEqual([
+    '/bin/zsh', '-lc', 'exec "$0" "$@"', '/bin/sh', '-c', API_SCRIPT, 'node',
+    '--input-type=module', '-e', expect.any(String), '--',
+    expect.stringContaining(task), 'claude-sonnet-5-5', 'xhigh', 'false',
+  ])
+  expect(runs[0]?.[9]).not.toContain(task)
+})
+
+test('the api command passes write and effort to the runner for tool restrictions and ultra mapping', async ($, on) => {
+  const { runs } = await bootPro($, on, () => ({ lines: [PRO_RESULT] }), PRO_MODELS, () => true)
+  for (const write of [false, true]) {
+    await $.tool.call({ tool: 'mcp__orchestra__delegate', provider: 'api', write, effort: 'ultra', task: 'x' } as never)
+  }
+  await settle()
+  expect(runs.map(argv => argv.slice(-3))).toEqual([
+    ['claude-sonnet-5-5', 'ultra', 'false'],
+    ['claude-sonnet-5-5', 'ultra', 'true'],
+  ])
+  const runner = runs[0]?.[9]
+  expect(runs[1]?.[9]).toBe(runner)
+  expect(runner).toContain('const [prompt, model, effort, write] = process.argv.slice(1)')
+  expect(runner).toContain("effort: effort === 'ultra' ? 'max' : effort || undefined")
+  expect(runner).toContain("...(write === 'false' ? { disallowedTools: ['Edit', 'Write', 'NotebookEdit'] } : {})")
+  expect(runner).toContain('query({ prompt, options })')
+})
+
+test('api adds concurrent run costs in the store, shows monthly spend and starts a new total next month', async ($, on) => {
+  let release = () => {}
+  const gate = new Promise<void>(resolve => (release = resolve))
+  const { clock, kv } = await bootPro($, on, (_command, argv) => ({
+    lines: [PRO_INIT],
+    gate,
+    after: [{ ...PRO_RESULT, total_cost_usd: argv.at(-3) === 'claude-haiku-5-5' ? 0.23 : 1 }],
+  }), PRO_MODELS, () => true, Date.parse('2026-12-31T23:59:00Z'))
+  await $.tool.call({ tool: 'mcp__orchestra__delegate', provider: 'api', model: 'claude-haiku-5-5', task: 'x' } as never)
+  await $.tool.call({ tool: 'mcp__orchestra__delegate', provider: 'api', task: 'y' } as never)
+  release()
+  await settle()
+  expect(kv.get('apiSpend')).toEqual({ month: '2026-12', usd: 1.23 })
+  const ui = await $.ui.mount({ plugin: 'orchestra', surface: 'desktop', ...PANE } as never)
+  expect(await ui.find({ type: 'Text', text: /\$1\.23 spent this month on the Anthropic API key/ })).toBeDefined()
+  expect(await ui.find({ type: 'Text', text: /^▸ Claude API ·/ })).toBeDefined()
+  await ui.unmount()
+  expect(await routingOf($)).toContain('- api: $1.23 spent this month on the Anthropic API key (counted by the mod)')
+
+  await clock.advance(120_000)
+  expect(await routingOf($)).toContain('- api: $0.00 spent this month')
+  await $.tool.call({ tool: 'mcp__orchestra__delegate', provider: 'api', task: 'z' } as never)
+  await settle()
+  expect(kv.get('apiSpend')).toEqual({ month: '2027-01', usd: 1 })
+})
+
+for (const [message, kind] of [
+  ['Credit balance is too low', 'credits'],
+  ['invalid x-api-key', 'refused'],
+  ['HTTP 401', 'refused'],
+]) {
+  test(`api refusal "${message}" blocks only api as ${kind}`, async ($, on) => {
+    const { runs, kv } = await bootPro($, on, argv => argv.includes('.claude-api')
+      ? { lines: [{ ...PRO_RESULT, result: message, is_error: true }], code: 1 }
+      : { lines: [PRO_RESULT] }, PRO_MODELS, () => true)
+    await $.tool.call({ tool: 'mcp__orchestra__delegate', provider: 'api', task: 'x' } as never)
+    await settle()
+    expect(kv.get('blocked')).toEqual({ api: expect.objectContaining({ kind, reason: message }) })
+    const again = await $.tool.call({ tool: 'mcp__orchestra__delegate', provider: 'api', model: 'claude-haiku-5-5', task: 'x' } as never)
+    expect(String(again.result)).toContain('api is refusing this account right now')
+    const pro = await $.tool.call({ tool: 'mcp__orchestra__delegate', provider: 'pro', task: 'x' } as never)
+    expect(String(pro.result)).toContain('Started Claude Pro')
+    await settle()
+    expect(runs).toHaveLength(2)
+  })
+}
 
 // --- agy2: the Antigravity CLI on a second Google account (HOME=~/.agy2) ------------------------------------
 const AGY2_CHECK = '[ -d "$HOME/.agy2" ] && HOME="$HOME/.agy2" AGY_CLI_FORCE_FILE_TOKEN_STORAGE=1 agy models'
@@ -1535,8 +1677,8 @@ test('the routing prompt, the delegate tool and the agent brief name agy2 as a s
   expect(text).toMatch(/- agy2: gemini-4-hydrogen-high[^\n]*\. The person ruled out, never pick: gemini-3\.8-flash-high\. Same rules as agy \(never Gemini 3\.8 Flash\); a second quota\./)
   expect(text).toMatch(/Tiers[\s\S]*agy2:gemini-4-hydrogen-high[\s\S]*Cost:/)
   expect(text.slice(text.indexOf('Tiers (provider:model):'), text.indexOf('Cost:'))).not.toContain('flash')
-  expect(text).toContain("Cost: OpenCode is free; Copilot spends premium requests; Codex, agy, agy2, Kimi and pro spend their own plans; Claude subagents spend this chat's limits.")
-  expect(text).toContain('(agy2 the same, when listed) run on the Antigravity quota')
+  expect(text).toContain("Cost: OpenCode is free; Copilot spends premium requests; Codex, agy, agy2, Kimi and pro spend their own plans; api spends Claude Console credits per token; Claude subagents spend this chat's limits.")
+  expect(text).toContain('(agy2 the same, when listed), which run on the Antigravity quota')
   const delegate = registered.tools.find(t => t.name === 'delegate')
   expect(delegate?.description).toContain('"agy2" (a second Google account on Antigravity')
   expect(delegate?.inputSchema.properties.provider.enum).toContain('agy2')

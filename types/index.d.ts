@@ -5,8 +5,8 @@ export type OrchestraMain = {
   window: number
 }
 
-/** Where an agent runs: a Claude subagent or one of the external CLIs (Codex, Antigravity, OpenCode, Copilot, Kimi, Claude Code on a second Claude account: pro, or Antigravity on a second Google account: agy2). */
-export type OrchestraProvider = 'claude' | 'codex' | 'agy' | 'agy2' | 'opencode' | 'copilot' | 'kimi' | 'pro'
+/** Where an agent runs. The pro provider uses a second Claude Code account. The api provider uses the Claude Agent SDK with an Anthropic API key. */
+export type OrchestraProvider = 'claude' | 'codex' | 'agy' | 'agy2' | 'opencode' | 'copilot' | 'kimi' | 'pro' | 'api'
 
 export type OrchestraExternal = Exclude<OrchestraProvider, 'claude'>
 
