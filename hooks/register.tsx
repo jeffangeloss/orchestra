@@ -68,7 +68,7 @@ const PROTOCOL = `Team rules (other agents edit this project at the same time):
 - When refused, do not work around it (no Bash writes to that file). Call mcp__orchestra__board with action "post" and "to" set to the owner's name to ask for it or hand that change over, work on something else, and retry after it finishes.
 - Something outside your files that needs doing: post it with "to" naming the agent that owns those files, its group, or "orchestrator".
 - Read the board (action "read") before you start, and post one line when you finish a file others may depend on.
-- Need a second opinion or a big self-contained piece done by another model? mcp__orchestra__delegate runs it on Codex, Antigravity (Gemini, also on a second Google account: agy2), OpenCode (free models), Copilot, Kimi or Claude Code on a second Claude account (Pro plan) or an Anthropic API key (api, paid per token); its report comes back to you on the board.
+- Need a second opinion or a big self-contained piece done by another model? mcp__orchestra__delegate runs it on Codex, Antigravity (Gemini, also on a second Google account: agy2), OpenCode (free models), Copilot, Kimi, Claude Code on a second Claude account (Pro plan), or the Claude Agent SDK with an Anthropic API key (api, paid per token). The report comes back to you on the board.
 - Finish with a short report: files changed and anything left undone.`
 
 // --- Lean mode: the efficiency rules every agent of the team follows, on by default -------------------
@@ -150,7 +150,7 @@ const ROLE_OF: Record<OrchestraProvider, string> = {
   copilot: 'light tasks that need good logic: a tricky function, a focused bug, a second opinion. Copilot always runs on auto: Copilot picks the model, so never name one or an effort. Every task spends premium requests, so send it short tasks, never volume',
   kimi: 'light tasks that need good logic; K3 for complex long-context work. Some Kimi plans do not include Kimi Code; the mod marks the CLI refused when the account says so',
   pro: 'a second Claude account (Pro plan) signed in to the Claude Code CLI under ~/.claude-pro: Opus, Sonnet and Haiku on that account\'s own 5-hour and weekly limits, which are small. The place for self-contained Claude work that does not need this chat\'s tools, skills or context, before a Claude Code subagent spends this chat\'s limits. Short tasks, never volume; it is Claude, so a review of Claude-written work goes to another provider',
-  api: "your Anthropic API key (Claude Console credits, paid per token) on the Claude Code CLI under ~/.claude-api: Fable, Opus, Sonnet and Haiku. It spends real money: use it for self-contained Claude work when this chat's limits and pro are near their limits, Sonnet by default, Opus for hard parts, Fable only for the highest stakes, never volume.",
+  api: "your Anthropic API key with the Claude Agent SDK under ~/.claude-api. Fable, Opus, Sonnet and Haiku use Claude Console credits and bill per token. Use it for self-contained work when this chat and pro are near their limits. Use Sonnet by default, Opus for hard parts and Fable only for the highest stakes. Keep volume on other providers.",
 }
 
 // The tiers a model is fit for, by its id; one model can serve two.
@@ -218,7 +218,7 @@ ${ROLES.map(r => `- orchestra:${r.name} (default ${r.model}, effort ${r.effort})
 - Effort low|medium|high|xhigh|max: low/medium for mechanical work, high for most real work, xhigh/max only for the hardest reasoning.
 - codex:codex-rescue (OpenAI Codex), when listed: a large self-contained implementation or a second debugging opinion.
 
-External CLI agents (mcp__orchestra__delegate): they run in the background, show in the orchestra pane, claim the files you give them, read the live board in .orchestra/BOARD.md, and leave a report in .orchestra/reports/ that comes back to you as a message. Set reportTo to whoever acts on the report and review to a different provider than the author. Models on this machine:
+External agents (mcp__orchestra__delegate): they run in the background, show in the orchestra pane, claim the files you give them, read the live board in .orchestra/BOARD.md, and leave a report in .orchestra/reports/ that comes back to you as a message. Set reportTo to whoever acts on the report and review to a different provider than the author. Models on this machine:
 - codex: ${modelList(all, 'codex', now)}. Only the newest generation of each line is listed: never ask for an older one. Effort medium or high by default, ultra only for the hardest work; fast: true doubles speed at higher usage.
 - agy: ${modelList(all, 'agy', now)}. Gemini 4 Argon for hard work, Gemini 4 Hydrogen (high by default) for the rest, never Gemini 3.8 Flash, Claude Opus/Sonnet here before a Claude Code subagent, GPT-OSS for cheap drafts; the id carries its effort.
 - agy2: ${modelList(all, 'agy2', now)}. Same rules as agy (never Gemini 3.8 Flash); a second quota.
@@ -588,6 +588,7 @@ const loadKimiModels = async ($: EngineInterface): Promise<OrchestraModel[]> => 
 
 const CLAUDE_EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max']
 const API_SERVICE = 'orchestra-anthropic-api'
+const API_SDK_PATH = '.orchestra-api/node_modules/@anthropic-ai/claude-agent-sdk/sdk.mjs'
 const API_DEFAULT_MODEL = 'claude-sonnet-5-5'
 
 // Fable is left out: a Pro plan refuses it ("requires usage credits").
@@ -603,7 +604,7 @@ const loadProModels = async ($: EngineInterface): Promise<OrchestraModel[]> => {
 
 const loadApiModels = async ($: EngineInterface): Promise<OrchestraModel[]> => {
   const { exitCode } = await $.process.run(
-    ['/bin/zsh', '-lc', `command -v claude >/dev/null && security find-generic-password -s ${API_SERVICE} >/dev/null 2>&1`],
+    ['/bin/zsh', '-lc', `command -v node >/dev/null && [ -f "$HOME/${API_SDK_PATH}" ] && security find-generic-password -s ${API_SERVICE} >/dev/null 2>&1`],
     { timeoutMs: 10_000 },
   )
   if (exitCode !== 0) return []
@@ -1204,6 +1205,31 @@ const stopRequested = new Set<string>()
 
 const effortInName = (model: string) => /-(low|medium|high|xhigh|max)$/.exec(model)?.[1]
 
+const API_RUNNER = String.raw`
+const [prompt, model, effort, write] = process.argv.slice(1)
+try {
+  const { pathToFileURL } = await import('node:url')
+  const { query } = await import(pathToFileURL(process.env.HOME + '/${API_SDK_PATH}').href)
+  const options = {
+    model,
+    effort: effort === 'ultra' ? 'max' : effort || undefined,
+    permissionMode: 'auto',
+    ...(write === 'false' ? { disallowedTools: ['Edit', 'Write', 'NotebookEdit'] } : {}),
+    systemPrompt: { type: 'preset', preset: 'claude_code' },
+    settingSources: ['user', 'project', 'local'],
+    cwd: process.cwd(),
+  }
+  for await (const message of query({ prompt, options })) {
+    process.stdout.write(JSON.stringify(message) + '\n')
+    if (message.type === 'result' && message.is_error) process.exitCode = 1
+  }
+} catch (error) {
+  const result = error instanceof Error ? error.message : String(error)
+  process.stdout.write(JSON.stringify({ type: 'result', is_error: true, result }) + '\n')
+  process.exitCode = 1
+}
+`
+
 const argvFor = (input: DelegateInput, prompt: string, reportPath: string) => {
   const write = input.write !== false
   if (input.provider === 'codex') {
@@ -1236,10 +1262,15 @@ const argvFor = (input: DelegateInput, prompt: string, reportPath: string) => {
     // shortcut: kimi -p refuses --auto, --yolo and --plan, so read-only rests on the prompt.
     return ['kimi', '-p', prompt, '--output-format', 'stream-json', ...(input.model ? ['-m', input.model] : [])]
   }
-  if (input.provider === 'pro' || input.provider === 'api') {
-    const script = input.provider === 'api'
-      ? `k=$(security find-generic-password -s ${API_SERVICE} -w 2>/dev/null) || { echo "no Anthropic API key in the keychain (service ${API_SERVICE})" >&2; exit 3; }; unset ANTHROPIC_AUTH_TOKEN CLAUDE_CODE_OAUTH_TOKEN; ANTHROPIC_API_KEY="$k" CLAUDE_CONFIG_DIR="$HOME/.claude-api" exec claude "$@" </dev/null`
-      : 'unset ANTHROPIC_API_KEY ANTHROPIC_AUTH_TOKEN CLAUDE_CODE_OAUTH_TOKEN; CLAUDE_CONFIG_DIR="$HOME/.claude-pro" exec claude "$@" </dev/null'
+  if (input.provider === 'api') {
+    const script = `unset ANTHROPIC_API_KEY ANTHROPIC_AUTH_TOKEN CLAUDE_CODE_OAUTH_TOKEN CLAUDE_CODE_ENTRYPOINT CLAUDECODE; k=$(security find-generic-password -s ${API_SERVICE} -w 2>/dev/null) || { echo "no Anthropic API key in the keychain (service ${API_SERVICE})" >&2; exit 3; }; ANTHROPIC_API_KEY="$k" CLAUDE_CONFIG_DIR="$HOME/.claude-api" exec node "$@" </dev/null`
+    return [
+      '/bin/sh', '-c', script, 'node', '--input-type=module', '-e', API_RUNNER, '--',
+      prompt, input.model ?? API_DEFAULT_MODEL, input.effort ?? '', String(write),
+    ]
+  }
+  if (input.provider === 'pro') {
+    const script = 'unset ANTHROPIC_API_KEY ANTHROPIC_AUTH_TOKEN CLAUDE_CODE_OAUTH_TOKEN; CLAUDE_CONFIG_DIR="$HOME/.claude-pro" exec claude "$@" </dev/null'
     // stdin is closed: the CLI otherwise waits 3 s for piped input.
     // Auto mode lets the CLI's classifier approve safe tool calls, Bash included; print mode would refuse every tool that needs approval.
     // shortcut: read-only is auto minus the edit tools, the rest rests on the prompt like agy and kimi (plan mode switched haiku to sonnet in a test).
@@ -1734,7 +1765,7 @@ export const register: Register = on => {
     await $.tool.register({
       name: 'delegate',
       description:
-        'Run a task on an external CLI agent in the background: provider "codex" (OpenAI Codex CLI), "agy" (Google Antigravity CLI: Gemini, 1M context), "agy2" (a second Google account on Antigravity: the same models on its own quota), "opencode" (OpenCode CLI: free models), "copilot" (GitHub Copilot CLI), "kimi" (Kimi Code CLI), "pro" (a second Claude account on the Claude Code CLI: Opus, Sonnet, Haiku) or "api" (Claude Code on an Anthropic API key, paid per token: Fable, Opus, Sonnet, Haiku). It shows in the orchestra pane with its model, effort and live activity, the files you give it are claimed for it, it sees the board, and its final report is posted to the board (and sent back to the orchestrator as a message). action "start" (default) needs provider, task and label; "stop" needs id; "list" shows the external agents; "probe" (optional provider) sends every model one tiny prompt and records which ones the account accepts.',
+        'Run a task on an external agent in the background: provider "codex" (OpenAI Codex CLI), "agy" (Google Antigravity CLI: Gemini, 1M context), "agy2" (a second Google account on Antigravity: the same models on its own quota), "opencode" (OpenCode CLI: free models), "copilot" (GitHub Copilot CLI), "kimi" (Kimi Code CLI), "pro" (a second Claude account on the Claude Code CLI: Opus, Sonnet, Haiku) or "api" (the Claude Agent SDK with an Anthropic API key, paid per token, for Fable, Opus, Sonnet and Haiku). It shows in the orchestra pane with its model, effort and live activity, the files you give it are claimed for it, it sees the board, and its final report is posted to the board (and sent back to the orchestrator as a message). action "start" (default) needs provider, task and label; "stop" needs id; "list" shows the external agents; "probe" (optional provider) sends every model one tiny prompt and records which ones the account accepts.',
       inputSchema: {
         type: 'object',
         properties: {

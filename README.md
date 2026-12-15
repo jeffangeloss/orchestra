@@ -70,15 +70,16 @@ CLAUDE_CONFIG_DIR=~/.claude-pro claude
 
 Run `/login` there with the second account. The mod offers `pro` only when `claude` is installed and `~/.claude-pro` exists. For it, the mod unsets `ANTHROPIC_API_KEY` (so a run never bills the API), runs it in auto permission mode, and reads its usage from each run. Pro limits are small: short tasks only. It is still Claude, so reviews of Claude-written work go to another provider. Details: [Log in with multiple accounts](https://code.claude.com/docs/en/authentication).
 
-### Anthropic API key (api provider)
+### Anthropic API key (`api` provider)
 
-On macOS, add your Anthropic API key to Keychain for the `api` provider.
+On macOS, install the Claude Agent SDK with npm and add your Anthropic API key to Keychain. The provider needs Node.js on the login shell's `PATH`.
 
 ```bash
+npm install --prefix ~/.orchestra-api @anthropic-ai/claude-agent-sdk
 security add-generic-password -s orchestra-anthropic-api -a "$USER" -w
 ```
 
-The command prompts for the key without echoing it, so it stays out of shell history. The provider runs Claude Code under `~/.claude-api` and bills your Claude Console credits. Set a monthly spend limit in the Claude Console to cap API spending.
+The Keychain command prompts for the key without echoing it, so it stays out of shell history. The `api` provider runs the Claude Agent SDK with that key, uses `~/.claude-api` for configuration, and bills your Claude Console credits. Set a monthly spend limit in the Claude Console to cap API spending. [Claude Agent SDK reference](https://code.claude.com/docs/en/agent-sdk/typescript)
 
 ### Optional: a second Google account (`agy2`)
 

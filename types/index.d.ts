@@ -5,7 +5,7 @@ export type OrchestraMain = {
   window: number
 }
 
-/** Where an agent runs: a Claude subagent or an external CLI. Claude Code uses a second subscription (pro) or an Anthropic API key (api). */
+/** Where an agent runs. The pro provider uses a second Claude Code account. The api provider uses the Claude Agent SDK with an Anthropic API key. */
 export type OrchestraProvider = 'claude' | 'codex' | 'agy' | 'agy2' | 'opencode' | 'copilot' | 'kimi' | 'pro' | 'api'
 
 export type OrchestraExternal = Exclude<OrchestraProvider, 'claude'>

@@ -926,16 +926,17 @@ const FABLE_CREDITS = [
 const PRO_NOW = Date.parse('2026-12-07T18:00:00Z')
 const PRO_MODELS = ['opus', 'sonnet', 'haiku'].map(id => ({ provider: 'pro', id, name: `Claude ${id} (Pro account)`, window: 1_000_000, efforts: ['low', 'medium', 'high', 'xhigh', 'max'] }))
 const PRO_CHECK = 'command -v claude >/dev/null && [ -d "$HOME/.claude-pro" ]'
-const API_CHECK = 'command -v claude >/dev/null && security find-generic-password -s orchestra-anthropic-api >/dev/null 2>&1'
-const API_SCRIPT = 'k=$(security find-generic-password -s orchestra-anthropic-api -w 2>/dev/null) || { echo "no Anthropic API key in the keychain (service orchestra-anthropic-api)" >&2; exit 3; }; unset ANTHROPIC_AUTH_TOKEN CLAUDE_CODE_OAUTH_TOKEN; ANTHROPIC_API_KEY="$k" CLAUDE_CONFIG_DIR="$HOME/.claude-api" exec claude "$@" </dev/null'
+const API_SDK_PATH = '.orchestra-api/node_modules/@anthropic-ai/claude-agent-sdk/sdk.mjs'
+const API_CHECK = `command -v node >/dev/null && [ -f "$HOME/${API_SDK_PATH}" ] && security find-generic-password -s orchestra-anthropic-api >/dev/null 2>&1`
+const API_SCRIPT = 'unset ANTHROPIC_API_KEY ANTHROPIC_AUTH_TOKEN CLAUDE_CODE_OAUTH_TOKEN CLAUDE_CODE_ENTRYPOINT CLAUDECODE; k=$(security find-generic-password -s orchestra-anthropic-api -w 2>/dev/null) || { echo "no Anthropic API key in the keychain (service orchestra-anthropic-api)" >&2; exit 3; }; ANTHROPIC_API_KEY="$k" CLAUDE_CONFIG_DIR="$HOME/.claude-api" exec node "$@" </dev/null'
 type Env = Parameters<Parameters<typeof test>[1]>[0]
 type On = Parameters<Parameters<typeof test>[1]>[1]
 
-/** Boots the mod with a mocked catalog and scripted Claude Code processes. */
+/** Boots the mod with a mocked catalog and scripted Claude processes. */
 const bootPro = async (
   $: Env,
   on: On,
-  script: (argv: string) => { lines: object[]; code?: number; gate?: Promise<void>; after?: object[] },
+  script: (command: string, argv: readonly string[]) => { lines: object[]; code?: number; gate?: Promise<void>; after?: object[] },
   catalog: unknown[] = PRO_MODELS,
   apiAvailable = () => false,
   now = PRO_NOW,
@@ -961,7 +962,7 @@ const bootPro = async (
   const runs: string[][] = []
   on('process.spawn', async function* (_$, e) {
     runs.push([...e.argv])
-    const step = script(e.argv.join(' '))
+    const step = script(e.argv.join(' '), e.argv)
     const text = (lines: object[]) => `${lines.map(l => JSON.stringify(l)).join('\n')}\n`
     yield { stream: 'stdout' as const, text: text(step.lines) }
     if (step.gate) await step.gate
@@ -1236,6 +1237,7 @@ test('api routing lists the Claude models in their tiers only while the Keychain
   expect(text).toMatch(/- pro: [^\n]*\n- api: your Anthropic API key/)
   const delegate = registered.tools.find(t => t.name === 'delegate')
   expect(delegate?.inputSchema.properties.provider.enum.slice(0, 2)).toEqual(['pro', 'api'])
+  expect(delegate?.description).toContain('"api" (the Claude Agent SDK with an Anthropic API key')
 
   hasKey = false
   expect(await routingOf($)).toContain(unavailable)
@@ -1244,26 +1246,57 @@ test('api routing lists the Claude models in their tiers only while the Keychain
   expect(runs).toEqual([])
 })
 
-test('api runs with a runtime Keychain lookup, a separate prompt argument and Claude Code read-only flags', async ($, on) => {
+test('api hides models when sdk.mjs is missing even with a Keychain entry', async ($, on) => {
+  let sdkInstalled = true
+  const { runs } = await bootPro($, on, () => ({ lines: [] }), PRO_MODELS, () => sdkInstalled)
+  expect(await routingOf($)).toContain('Claude Fable (API)')
+
+  sdkInstalled = false
+  expect(await routingOf($)).not.toContain('Claude Fable (API)')
+  const start = await $.tool.call({ tool: 'mcp__orchestra__delegate', provider: 'api', task: 'x' } as never)
+  expect(String(start.result)).toContain('api is not installed')
+  expect(runs).toEqual([])
+})
+
+test('api launches Node with a runtime Keychain lookup and a separate prompt argument', async ($, on) => {
   const { runs } = await bootPro($, on, () => ({ lines: [PRO_RESULT] }), PRO_MODELS, () => true)
   const task = 'Read dato.txt and explain "$HOME"'
   const start = await $.tool.call({ tool: 'mcp__orchestra__delegate', provider: 'api', write: false, effort: 'xhigh', task } as never)
   expect(String(start.result)).toContain('Started Claude API agent "api-1" (id api-1, model claude-sonnet-5-5, effort xhigh)')
   await settle()
   expect(runs[0]).toEqual([
-    '/bin/zsh', '-lc', 'exec "$0" "$@"', '/bin/sh', '-c', API_SCRIPT, 'claude',
-    '-p', expect.stringContaining(task), '--output-format', 'stream-json', '--verbose', '--permission-mode', 'auto',
-    '--disallowedTools', 'Edit,Write,NotebookEdit', '--model', 'claude-sonnet-5-5', '--effort', 'xhigh',
+    '/bin/zsh', '-lc', 'exec "$0" "$@"', '/bin/sh', '-c', API_SCRIPT, 'node',
+    '--input-type=module', '-e', expect.any(String), '--',
+    expect.stringContaining(task), 'claude-sonnet-5-5', 'xhigh', 'false',
   ])
+  expect(runs[0]?.[9]).not.toContain(task)
+})
+
+test('the api command passes write and effort to the runner for tool restrictions and ultra mapping', async ($, on) => {
+  const { runs } = await bootPro($, on, () => ({ lines: [PRO_RESULT] }), PRO_MODELS, () => true)
+  for (const write of [false, true]) {
+    await $.tool.call({ tool: 'mcp__orchestra__delegate', provider: 'api', write, effort: 'ultra', task: 'x' } as never)
+  }
+  await settle()
+  expect(runs.map(argv => argv.slice(-3))).toEqual([
+    ['claude-sonnet-5-5', 'ultra', 'false'],
+    ['claude-sonnet-5-5', 'ultra', 'true'],
+  ])
+  const runner = runs[0]?.[9]
+  expect(runs[1]?.[9]).toBe(runner)
+  expect(runner).toContain('const [prompt, model, effort, write] = process.argv.slice(1)')
+  expect(runner).toContain("effort: effort === 'ultra' ? 'max' : effort || undefined")
+  expect(runner).toContain("...(write === 'false' ? { disallowedTools: ['Edit', 'Write', 'NotebookEdit'] } : {})")
+  expect(runner).toContain('query({ prompt, options })')
 })
 
 test('api adds concurrent run costs in the store, shows monthly spend and starts a new total next month', async ($, on) => {
   let release = () => {}
   const gate = new Promise<void>(resolve => (release = resolve))
-  const { clock, kv } = await bootPro($, on, argv => ({
+  const { clock, kv } = await bootPro($, on, (_command, argv) => ({
     lines: [PRO_INIT],
     gate,
-    after: [{ ...PRO_RESULT, total_cost_usd: argv.includes('--model claude-haiku-5-5') ? 0.23 : 1 }],
+    after: [{ ...PRO_RESULT, total_cost_usd: argv.at(-3) === 'claude-haiku-5-5' ? 0.23 : 1 }],
   }), PRO_MODELS, () => true, Date.parse('2026-12-31T23:59:00Z'))
   await $.tool.call({ tool: 'mcp__orchestra__delegate', provider: 'api', model: 'claude-haiku-5-5', task: 'x' } as never)
   await $.tool.call({ tool: 'mcp__orchestra__delegate', provider: 'api', task: 'y' } as never)
