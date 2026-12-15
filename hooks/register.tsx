@@ -142,15 +142,15 @@ const ACCOUNT_ENV: Partial<Record<OrchestraExternal, string>> = { agy2: 'HOME="$
 const DEEPSEEK_HINT = 'the free DeepSeek model (opencode/deepseek-…-free, the default when you name none)'
 
 const ROLE_OF: Record<OrchestraProvider, string> = {
-  claude: 'complex work: architecture, hard logic, cross-cutting changes, final integration. It spends this chat\'s 5-hour and weekly limits, so keep it for what needs it',
+  claude: 'complex work: architecture, hard logic, cross-cutting changes, final integration. It spends this chat\'s 5-hour and weekly limits, so keep it for work that needs this chat\'s own tools, skills or context, the plan, hard decisions and final integration; self-contained Claude work goes to api first when it is available',
   codex: 'implementation: features, refactors, tests and fixes from a clear spec',
-  agy: 'reading and quick answers: repo surveys, long logs and docs (1M context), lookups, small edits; and Claude Opus/Sonnet and GPT-OSS on the Antigravity quota, the first place to run a Claude model',
+  agy: 'reading and quick answers: repo surveys, long logs and docs (1M context), lookups, small edits; and Claude Opus/Sonnet and GPT-OSS on the Antigravity quota, the place to run a Claude model when api is not available, before pro',
   agy2: 'a second Google account on the Antigravity CLI (HOME=~/.agy2): the same models as agy on that account\'s own quota. Treat agy and agy2 as one pool: send the next task to whichever has more room, and spread volume across both',
   opencode: `plans and simple to medium integrations, drafts, boilerplate, first review passes; its models are free, so send volume here. Use ${DEEPSEEK_HINT} unless the task needs another`,
   copilot: 'light tasks that need good logic: a tricky function, a focused bug, a second opinion. Copilot always runs on auto: Copilot picks the model, so never name one or an effort. Every task spends premium requests, so send it short tasks, never volume',
   kimi: 'light tasks that need good logic; K3 for complex long-context work. Some Kimi plans do not include Kimi Code; the mod marks the CLI refused when the account says so',
-  pro: 'a second Claude account (Pro plan) signed in to the Claude Code CLI under ~/.claude-pro: Opus, Sonnet and Haiku on that account\'s own 5-hour and weekly limits, which are small. The place for self-contained Claude work that does not need this chat\'s tools, skills or context, before a Claude Code subagent spends this chat\'s limits. Short tasks, never volume; it is Claude, so a review of Claude-written work goes to another provider',
-  api: "your Anthropic API key with the Claude Agent SDK under ~/.claude-api. Fable, Opus, Sonnet and Haiku use Claude Console credits and bill per token. Use it for self-contained work when this chat and pro are near their limits. Use Sonnet by default, Opus for hard parts and Fable only for the highest stakes. Keep volume on other providers.",
+  pro: 'a second Claude account (Pro plan) signed in to the Claude Code CLI under ~/.claude-pro: Opus, Sonnet and Haiku on that account\'s own 5-hour and weekly limits, which are small. Self-contained Claude work that does not need this chat\'s tools, skills or context, after api and agy/agy2 Claude models and before a Claude Code subagent spends this chat\'s limits. Short tasks, never volume; it is Claude, so a review of Claude-written work goes to another provider',
+  api: "your Anthropic API key with the Claude Agent SDK under ~/.claude-api: Fable, Opus, Sonnet and Haiku, billed per token to Claude Console credit. The person set it up so that credit gets used: when it is listed as available it is the first place for self-contained Claude work (plans, implementation, reading and surveys, reviews of non-Claude work), before agy's Claude models, pro and Claude Code subagents. Sonnet by default, Opus for hard parts, Haiku for mechanical work, Fable only for the highest stakes. Routine volume is fine; the pane shows the month's spend. It is Claude, so a review of Claude-written work goes to another provider. When its credit runs out the mod blocks it by itself and the order falls back.",
 }
 
 // The tiers a model is fit for, by its id; one model can serve two.
@@ -178,7 +178,8 @@ const FALLBACK_FIRST: Partial<Record<OrchestraExternal, string[]>> = {
 
 const tierLine = (all: OrchestraModel[], tier: Tier) => {
   const external = all.filter(m => m.blocked === undefined && !neverPick(m) && TIER_MATCH[tier].test(m.id)).map(m => `${m.provider}:${m.id}${m.provider === 'api' && /fable/.test(m.id) ? ' (only the highest stakes)' : ''}`)
-  return `- ${TIER_NAMES[tier]}: ${[...CLAUDE_TIERS[tier].map(a => `claude:${a}`), ...external].join(', ')}`
+  const apiFirst = external.filter(x => x.startsWith('api:'))
+  return `- ${TIER_NAMES[tier]}: ${[...apiFirst, ...CLAUDE_TIERS[tier].map(a => `claude:${a}`), ...external.filter(x => !x.startsWith('api:'))].join(', ')}`
 }
 
 const modelList = (all: OrchestraModel[], provider: OrchestraExternal, now = 0) => {
@@ -211,7 +212,7 @@ Tiers (provider:model):
 ${(['complex', 'medium', 'small'] as const).map(t => tierLine(all, t)).join('\n')}
 
 Cost: OpenCode is free; Copilot spends premium requests; Codex, agy, agy2, Kimi and pro spend their own plans; api spends Claude Console credits per token; Claude subagents spend this chat's limits.
-Claude models, cheapest source first: agy:claude-opus-5-5-* and agy:claude-sonnet-5-5-* (agy2 the same, when listed) run on the Antigravity quota, so a self-contained task that needs Opus or Sonnet goes there first; then pro (a second Claude account, its own small limits); then api (Claude Console credits, paid per token, for self-contained work when this chat and pro are near their limits); then a Claude Code subagent (orchestra:*), which spends this chat's limits and has this chat's own tools, skills and context. Push volume to free and other plans, keep the plan, the hard decisions and the final integration here, and always have a different provider review.
+Claude models, cheapest source first: api (your Anthropic API key, Claude Console credit paid per token; the first place for self-contained Claude work whenever it is listed as available); then agy:claude-opus-5-5-* and agy:claude-sonnet-5-5-* (agy2 the same, when listed), which run on the Antigravity quota; then pro (a second Claude account, its own small limits); then a Claude Code subagent (orchestra:*), which spends this chat's limits and has this chat's own tools, skills and context. Push volume to api, free models and other plans, keep the plan, the hard decisions and the final integration here, and always have a different provider review.
 
 Claude subagents (Agent tool). Every Agent call sets \`model\` (an alias above; each runs the newest of its line) and \`effort\` to fit the part, overriding the role's default:
 ${ROLES.map(r => `- orchestra:${r.name} (default ${r.model}, effort ${r.effort}): ${r.description}`).join('\n')}
@@ -226,12 +227,12 @@ External agents (mcp__orchestra__delegate): they run in the background, show in 
 - copilot: always auto (Copilot picks the model from what the plan allows); do not pass model or effort.
 - kimi: ${modelList(all, 'kimi', now)}.
 - pro: ${modelList(all, 'pro', now)}. Sonnet by default, Opus for hard parts, Haiku for mechanical work; effort low to max.
-- api: ${modelList(all, 'api', now)}
+- api: ${modelList(all, 'api', now)}. Sonnet by default, Opus for hard parts, Haiku for mechanical work, Fable only for the highest stakes; effort low to max.
 - A model the account refuses (plan, credits, sign-in) is marked and left out for a while, and the agent retries once on another model of that CLI by itself. delegate action "probe" (with or without provider) re-checks which models answer, at the cost of one tiny prompt each.
 
 Choosing models (judge each part; there is no fixed recipe):
 - If the person names models, providers or an effort for the work, use exactly those, for exactly the parts they named; judge only the rest.
-- Otherwise pick per part, from the tiers above only, the model whose strengths fit that part best: what kind of work it is (plan, design, architecture, implementation, scaffolding, research, assets, review, audit, text), how hard it is, how much context it must hold (the biggest windows for large codebases and long logs), whether it needs this chat's own tools, skills or context (then a Claude subagent), and what it costs (free models and other plans before this chat's limits, a provider's own quota before Claude Code's). The descriptions next to each model id are the CLIs' own; read them.
+- Otherwise pick per part, from the tiers above only, the model whose strengths fit that part best: what kind of work it is (plan, design, architecture, implementation, scaffolding, research, assets, review, audit, text), how hard it is, how much context it must hold (the biggest windows for large codebases and long logs), whether it needs this chat's own tools, skills or context (then a Claude subagent), and what it costs (free models, other plans and api before this chat's limits, a provider's own quota before Claude Code's). The descriptions next to each model id are the CLIs' own; read them.
 - Set the effort to the part, not the model: low for mechanical work, medium for routine, high for real design and logic, xhigh or max only for the hardest reasoning.
 - Mix providers when it helps: one plans, others build disjoint pieces in parallel, a different model reviews or audits. Use as few agents as the request needs; a small task is still yours to do alone.
 - Say in one line, when you launch them, which model does which part and why, so the person can redirect.

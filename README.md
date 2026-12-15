@@ -79,7 +79,7 @@ npm install --prefix ~/.orchestra-api @anthropic-ai/claude-agent-sdk
 security add-generic-password -s orchestra-anthropic-api -a "$USER" -w
 ```
 
-The Keychain command prompts for the key without echoing it, so it stays out of shell history. The `api` provider runs the Claude Agent SDK with that key, uses `~/.claude-api` for configuration, and bills your Claude Console credits. Set a monthly spend limit in the Claude Console to cap API spending. [Claude Agent SDK reference](https://code.claude.com/docs/en/agent-sdk/typescript)
+The Keychain command prompts for the key without echoing it, so it stays out of shell history. The `api` provider runs the Claude Agent SDK with that key, uses `~/.claude-api` for configuration, and bills your Claude Console credits. While it is set up and has credit, the orchestrator treats it as the first choice for self-contained Claude work, before agy's Claude models, `pro` and Claude Code subagents; when the credit runs out the mod blocks it and the order falls back. Set a monthly spend limit in the Claude Console to cap API spending. [Claude Agent SDK reference](https://code.claude.com/docs/en/agent-sdk/typescript)
 
 ### Optional: a second Google account (`agy2`)
 
